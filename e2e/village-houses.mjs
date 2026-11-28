@@ -221,6 +221,8 @@ const places = await page.evaluate(async () => {
 });
 run.check("the keypad and place tables load in the page", !!keypads && !!places, { keypads: !!keypads, places: !!places });
 
+// a floor's rooms and seats walk every room and sit on every seat (a big house: many minutes on a loaded machine): their own watchdog
+const LONG_STEP = { minutes: 30 };
 for (const n of houses) {
   const H = (report.houses[n] = { checks: [], shots: [] });
   const tag = `h${n}`;
@@ -548,8 +550,8 @@ for (const n of houses) {
     }
   };
 
-  await run.step(`house ${n}: floor 1 rooms`, async () => floorShots(1));
-  await run.step(`house ${n}: floor 1 seats`, async () => seatSweep(1));
+  await run.step(`house ${n}: floor 1 rooms`, async () => floorShots(1), LONG_STEP);
+  await run.step(`house ${n}: floor 1 seats`, async () => seatSweep(1), LONG_STEP);
 
   await run.step(`house ${n}: up the stair (a tap on it walks there, the button climbs), and down again (the button)`, async () => {
     if ((await areaOf()) !== `house:house_${n}:1`) return;
@@ -664,8 +666,8 @@ for (const n of houses) {
   });
 
   if ((await areaOf()) === `house:house_${n}:2`) {
-    await run.step(`house ${n}: floor 2 rooms`, async () => floorShots(2));
-    await run.step(`house ${n}: floor 2 seats`, async () => seatSweep(2));
+    await run.step(`house ${n}: floor 2 rooms`, async () => floorShots(2), LONG_STEP);
+    await run.step(`house ${n}: floor 2 seats`, async () => seatSweep(2), LONG_STEP);
     await run.step(`house ${n}: down`, async () => {
       await goto(P.downPad.x, P.downPad.z, 0.3);
       await sleep(1100);
