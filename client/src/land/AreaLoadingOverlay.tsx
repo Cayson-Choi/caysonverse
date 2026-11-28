@@ -3,8 +3,9 @@ import { useProgress } from "@react-three/drei";
 import { localArea, useLocalArea } from "../village/villageArea";
 import { vegDressing } from "../village/vegDressing";
 import { useVillageDrawn } from "../village/villageDrawn";
+import { useLotsPending } from "../village/lots/lotsStore";
 import { useParkReady, useParkStage } from "./parkReady";
-import { MIN_SHOWN_MS, NO_MOVE_MS, VILLAGE_READY_FRAMES, areaLoadingState, endAreaLoading, loadView, useAreaLoading, type LoadTarget } from "./areaLoading";
+import { LOTS_WAIT_MS, MIN_SHOWN_MS, NO_MOVE_MS, VILLAGE_READY_FRAMES, areaLoadingState, endAreaLoading, loadView, useAreaLoading, type LoadTarget } from "./areaLoading";
 import "./areaLoading.css";
 
 const FADE_MS = 450;
@@ -67,7 +68,18 @@ export function AreaLoadingOverlay() {
     return () => cancelAnimationFrame(raf);
   }, [countFrames]);
 
-  const view = shown ? loadView({ target: shown, area, parkReady, parkStage, downloaded: dlPct / 100, villageFrames: frames, vegDressed, villageDrawn }) : null;
+  // outside: the lot buildings on screen too, or given up on LOTS_WAIT_MS after the village was drawn (a stalled texture never holds it)
+  const lotsPending = useLotsPending();
+  const [lotsGaveUp, setLotsGaveUp] = useState(false);
+  useEffect(() => {
+    setLotsGaveUp(false);
+    if (!countFrames || !lotsPending) return;
+    const t = window.setTimeout(() => setLotsGaveUp(true), LOTS_WAIT_MS);
+    return () => window.clearTimeout(t);
+  }, [countFrames, lotsPending]);
+  const lotsShown = !lotsPending || lotsGaveUp;
+
+  const view = shown ? loadView({ target: shown, area, parkReady, parkStage, downloaded: dlPct / 100, villageFrames: frames, vegDressed, villageDrawn, lotsShown }) : null;
   const done = !!view?.done && target !== null;
 
   // ready: wait out the minimum, fade, then drop it
