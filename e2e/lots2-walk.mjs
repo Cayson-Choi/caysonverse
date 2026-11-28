@@ -20,7 +20,12 @@ import { join } from "node:path";
 import { CLIENT_URL, DESKTOP, PHONE, createRun, entryReady, launchBrowser, openPlayer, pos, press, r2, sleep, targets, waitIdle, walkTo } from "./lib/common.mjs";
 import { act, areaOf, hideHud, showHud } from "./lib/village.mjs";
 
-const run = createRun("lots2-walk");
+// Every page call here is short (a frame or a few, an import, a read): one that has not come back in 2 minutes has hung (2026-11-28:
+// the phone step sat 70 minutes on one) and fails, naming the call and what the page is doing. A step runs long (the PC step goes
+// through five rooms; the phone step ~11 minutes on an idle machine, far longer on a loaded one): its watchdog is 45 minutes
+// (CV_L2_STEP_MINUTES; both × CV_E2E_SLOW).
+const run = createRun("lots2-walk", { pageCallMs: 120000 });
+const STEP = { minutes: Number(process.env.CV_L2_STEP_MINUTES || 45) };
 const arg = (k) => process.argv.find((a) => a.startsWith(`--${k}=`))?.slice(k.length + 3);
 const OUT = arg("out") ?? run.evidence;
 mkdirSync(OUT, { recursive: true });
@@ -125,11 +130,12 @@ async function sceneLoad(p, tag) {
   const out = {};
   for (const s of spots) {
     const i0 = await p.page.evaluate(() => window.__l2f?.length ?? 0);
+    const tLeg = Date.now();
     const w = s.name === "plaza" ? await walkPlanned(p, s.x, s.z, 1.5) : await walkWay(p, s.name, s.x, s.z);
     // the long frames of this leg (where a hitch is: CV_HITCH_LOG=1)
     if (process.env.CV_HITCH_LOG) console.log(`      hitch ${tag} -> ${s.name}: ${JSON.stringify(await p.page.evaluate((i) => (window.__l2f ?? []).slice(i).filter((d) => d > 100).map((d) => Math.round(d)), i0))}`);
     await sleep(2500);
-    out[s.name] = { ...(await frameLoad(p)), at: w.at };
+    out[s.name] = { legMs: Date.now() - tLeg, ...(await frameLoad(p)), at: w.at };
     console.log(`      load ${tag} ${s.name}: ${JSON.stringify(out[s.name]).slice(0, 220)}`);
   }
   numbers[`load_${tag}`] = out;
@@ -166,7 +172,7 @@ async function walkPlanned(p, x, z, tol = 0.5) {
     for (const w of plan.pts) {
       await walkTo(p, w.x, w.z);
       await sleep(300);
-      await waitIdle(p, 20000);
+      if (!(await waitIdle(p, 20000))) console.log(`      (walk leg to ${r2(w.x)}, ${r2(w.z)} not over in 20s: at ${JSON.stringify(await pos(p))})`);
     }
     const at = await pos(p);
     if (Math.hypot(at.x - x, at.z - z) <= tol) return { ok: true, at };
@@ -482,7 +488,7 @@ if (ONLY.includes("pc")) {
     for (const unit of ROOMS) await roomTrip(p, unit, "pc");
     await dumpPrograms(p);
     await p.ctx.close();
-  });
+  }, STEP);
 }
 
 if (ONLY.includes("times")) {
@@ -493,7 +499,7 @@ if (ONLY.includes("times")) {
       await streetShots(p, `pc_${name}`);
       await roomTrip(p, "lot_chapel_nave", `pc_${name}`);
       await p.ctx.close();
-    });
+    }, STEP);
   }
 }
 
@@ -535,7 +541,7 @@ if (ONLY.includes("phone")) {
     const l2 = await lots(p);
     run.check("phone: at most two lots in detail", Object.values(l2?.levels ?? {}).filter((v) => v > 0).length <= 2, l2?.levels);
     await p.ctx.close();
-  });
+  }, STEP);
 }
 
 if (ONLY.includes("before")) {
@@ -548,7 +554,7 @@ if (ONLY.includes("before")) {
     await sceneLoad(p, "before");
     await stopFrames(p, "before_lots_tour");
     await p.ctx.close();
-  });
+  }, STEP);
 }
 
 await browser.close();

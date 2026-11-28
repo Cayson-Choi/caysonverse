@@ -12,7 +12,12 @@
 //  - 2026-11-28 (owner, the library: "도서관 문에 맞게 도로가 연결되어야 이쁘지"): every lane ends straight and centred on its
 //    door, flush with the step; every house and the café get a front walk the same way (a second-row house's leaves the side
 //    of the nearest paving, `start`), and the gate's forecourt a walk from the footbridge round the fountain to the arch. Where
-//    one walk joins another neither edging crosses the join (edgingRuns).
+//    one walk joins another neither edging crosses the join.
+//  - 2026-11-29 (owner, two night shots of the temple's and the chapel's lanes: "이어지는 부분을 좀 봐봐 뭔가 부드럽게 이어지지
+//    않잖아"): the lanes, the walks and the ring's sidewalk are joined as one paving (pathJunctions.ts). Every inside corner
+//    where two of them meet is rounded with a kerb radius and the wedge paved; the edging runs on round the fillet unbroken, and
+//    into the sidewalk's flush granite band it eases down to the band's height (the band is cut exactly where the fillet takes
+//    over). No V of grass at a fork, no kerb stopping short, none across another paving.
 // The texture is the village's own world-planar mapping (u = x / 2, v = z / 2 + 1), so the cobbles run on across every join; the
 // light-map coordinates come from the old triangles (barycentric where they covered the spot, the nearest vertex beyond; the
 // house walks read one open spot, OPEN_WALK_LIGHT).
@@ -21,6 +26,7 @@ import { BufferAttribute, BufferGeometry, Uint16BufferAttribute, Uint32BufferAtt
 import { houseLocalToWorld, porchStairsLocal } from "@caysonverse/shared/village/houseExterior";
 import { VILLAGE_LAYOUT } from "@caysonverse/shared/village/villageLayout";
 import { TRIM_KEEP_FROM } from "../street/streetTrim";
+import { joinPaths, circleOutline, polygonDistance, type Junctions, type KerbKind, type KerbRun, type Region } from "./pathJunctions";
 
 export interface P2 {
   x: number;
@@ -31,12 +37,16 @@ export interface P2 {
 
 /** The ring's sidewalk outer edge (m from the centre). */
 export const SIDEWALK_OUT_R = 38.8;
-/** Where the sidewalk's outer curb stands (the opening for a lane takes it out between these radii). */
-export const SIDEWALK_CURB_R: readonly [number, number] = [38.4, 39.8];
+/** The sidewalk's outer edge: a flush granite band (village.glb, LM_stone) from the cobble's edge out to the grass, its top height. */
+export const RING_BAND_R: readonly [number, number] = [38.86, 39.0];
+export const RING_BAND_Y = 0.01;
+/** The kerb radius at an inside corner where a lane (3 m) / a narrower walk meets other paving (m). */
+export const LANE_FILLET = 1.5;
+export const WALK_FILLET = 1.2;
 /** The lanes' cobble width and the height of the baked layer they lie on (m). */
 export const LANE_WIDTH = 3;
 export const WALK_Y = 0.018;
-/** The edging: 12 cm wide, 7.5 cm over the grass, chamfered 1.1 cm (profile: [outward offset, y]). */
+/** The edging: 12 cm wide, 7.5 cm over the grass, chamfered 1.1 cm (profile: [outward offset, y], from the cobble's edge out). */
 export const EDGE_PROFILE: ReadonlyArray<readonly [number, number]> = [
   [0, WALK_Y],
   [0, 0.064],
@@ -44,6 +54,15 @@ export const EDGE_PROFILE: ReadonlyArray<readonly [number, number]> = [
   [0.1, 0.075],
   [0.12, 0.064],
   [0.12, 0],
+];
+/** The ring's flush band in the edging's terms (same points, so a fillet's kerb can ease from one into the other). */
+export const BAND_PROFILE: ReadonlyArray<readonly [number, number]> = [
+  [0, WALK_Y],
+  [0, RING_BAND_Y],
+  [0.02, RING_BAND_Y],
+  [RING_BAND_R[1] - RING_BAND_R[0] - 0.02, RING_BAND_Y],
+  [RING_BAND_R[1] - RING_BAND_R[0], RING_BAND_Y],
+  [RING_BAND_R[1] - RING_BAND_R[0], 0],
 ];
 
 export interface LaneSpec {
@@ -62,7 +81,7 @@ export interface LaneSpec {
    */
   start?: { a: number; b: number; c: number };
   /** Where the cobble's baked light is read: the old lane strip under each spot (default) or one spot in open sun (a house's walk). */
-  light?: "lane" | "open";
+  light?: "lane" | "open" | P2;
 }
 
 /**
@@ -135,7 +154,7 @@ function onLeg(a: P2, b: P2, at: { x: number } | { z: number }): P2 {
  * A house's walk that leaves the side of a straight piece of paving (a to b, `half` m wide) where that crosses the line `at`, turns
  * at the `via` corners and runs on to its door.
  */
-function houseOffLeg(id: string, a: P2, b: P2, half: number, at: { x: number } | { z: number }, via: readonly P2[] = [], trim = 1): LaneSpec {
+function houseOffLeg(id: string, a: P2, b: P2, half: number, at: { x: number } | { z: number }, via: readonly P2[] = [], trim = 1, light: LaneSpec["light"] = "open"): LaneSpec {
   const { step, out } = houseSteps(id);
   return {
     id: `walk_${id}`,
@@ -144,7 +163,7 @@ function houseOffLeg(id: string, a: P2, b: P2, half: number, at: { x: number } |
     start: sideStart(a, b, half, via[0] ?? step),
     end: endAt(step, out),
     width: HOUSE_WALK_WIDTH,
-    light: "open",
+    light,
   };
 }
 
@@ -185,9 +204,10 @@ export const LANES: readonly LaneSpec[] = [
   // the second-row houses and house 4 leave the side of the nearest paving (a T) and run straight to their doors:
   // house 4 (its door's line would cross house 10's walk) off house 10's walk
   houseOffLeg("house_4", houseSteps("house_10").step, { x: -26, z: 26.4 }, HOUSE_WALK_WIDTH / 2, { x: -32.4 }),
-  // house 7 / 9 behind house 1 / 2: off the chapel's / the temple's lane (its first leg), past house 1's / 2's side
-  houseOffLeg("house_7", { x: 24.72, z: -16.99 }, { x: 37.39, z: -37 }, LANE_WIDTH / 2, { x: 31 }),
-  houseOffLeg("house_9", { x: -24.72, z: -16.99 }, { x: -35.2, z: -37 }, LANE_WIDTH / 2, { x: -31 }),
+  // house 7 / 9 behind house 1 / 2: off the chapel's / the temple's lane (its first leg), past house 1's / 2's side. Their cobble
+  // reads its light where it leaves the lane (2026-11-29: joined into the lane, the open tone showed as a lighter wedge at the fork)
+  houseOffLeg("house_7", { x: 24.72, z: -16.99 }, { x: 37.39, z: -37 }, LANE_WIDTH / 2, { x: 31 }, [], 1, onLeg({ x: 24.72, z: -16.99 }, { x: 37.39, z: -37 }, { x: 31 })),
+  houseOffLeg("house_9", { x: -24.72, z: -16.99 }, { x: -35.2, z: -37 }, LANE_WIDTH / 2, { x: -31 }, [], 1, onLeg({ x: -24.72, z: -16.99 }, { x: -35.2, z: -37 }, { x: -31 })),
   // house 6 behind house 3: off house 3's walk (z 29.5), along the lawn north of house 3 and round to its door
   houseOffLeg("house_6", { x: 29, z: 20 }, houseSteps("house_3").step, HOUSE_WALK_WIDTH / 2, { z: 29.5 }, [{ x: 42, z: 29.5 }], 2.2),
   // house 8 behind house 4: off house 4's walk (z 33.6, between house 10's side and house 4's front), along house 4's front, round its corner and to the door
@@ -358,10 +378,7 @@ export interface LaneShape {
   /** the cobble's two edges, paired row by row (start on the sidewalk's circle, end on the lot's line) */
   left: P2[];
   right: P2[];
-  /** the edging's inner lines (the cobble's edges moved out by nothing) from just past the sidewalk's curb to the end */
-  edgeLeft: P2[];
-  edgeRight: P2[];
-  /** the centreline (for the curb opening) */
+  /** the centreline */
   centre: P2[];
 }
 
@@ -374,18 +391,8 @@ export function laneShape(spec: LaneSpec): LaneShape {
   const ringF = (r: number) => (p: P2): number => Math.hypot(p.x, p.z) - r;
   const st = spec.start;
   const startF = st ? (p: P2): number => st.a * p.x + st.b * p.z - st.c : ringF(SIDEWALK_OUT_R);
-  const edgeStartF = st ? startF : ringF(SIDEWALK_OUT_R + 0.1);
-  const build = (d: number): P2[] => clipEnd(clipStart(offsetLine(centre, d), edgeStartF), endF);
   const { left, right } = clipPair(offsetLine(centre, half), offsetLine(centre, -half), startF, endF);
-  const edgeLeft = build(half);
-  const edgeRight = build(-half);
-  return {
-    left,
-    right,
-    edgeLeft: resampleCount(edgeLeft, Math.max(edgeLeft.length, 2)),
-    edgeRight: resampleCount(edgeRight, Math.max(edgeRight.length, 2)),
-    centre,
-  };
+  return { left, right, centre };
 }
 
 /** The cobble's own centreline (the middle of each row, start line to end line) and its half width. */
@@ -408,32 +415,53 @@ export function polylineDistance(line: readonly P2[], x: number, z: number): num
 }
 
 /**
- * An edging line cut where it runs over another lane's cobble (a walk joining a lane: neither the lane's kerb across the join nor
- * the walk's kerb inside the lane): the runs of samples that stay off every other cobble (8 cm of slack for the stone's width).
+ * A lane's cobble as a paved region for the joins (pathJunctions.ts): its two sides edged, its start and end lines open (the
+ * sidewalk or the paving it leaves, the door it ends on).
  */
-export function edgingRuns(line: readonly P2[], others: ReadonlyArray<{ mid: P2[]; half: number }>): P2[][] {
-  const runs: P2[][] = [];
-  let cur: P2[] = [];
-  for (const p of line) {
-    const covered = others.some((o) => o.mid.length > 1 && polylineDistance(o.mid, p.x, p.z) < o.half + 0.08);
-    if (covered) {
-      if (cur.length > 1) runs.push(cur);
-      cur = [];
-    } else cur.push(p);
-  }
-  if (cur.length > 1) runs.push(cur);
-  return runs;
+export function laneRegion(spec: LaneSpec): Region {
+  const { left, right } = laneShape(spec);
+  const n = left.length;
+  const outline = [...left, ...right.slice().reverse()];
+  // segments 0 .. n-2 the left side, n-1 the end line, n .. 2n-2 the right side (backwards), 2n-1 the start line
+  const kind = (i: number): KerbKind => (i === n - 1 || i === 2 * n - 1 ? "none" : "kerb");
+  return { id: spec.id, outline, kind, fillet: laneWidth(spec) >= LANE_WIDTH ? LANE_FILLET : WALK_FILLET };
+}
+
+/** The ring's sidewalk as a region: its cobble out to the flush band's inner edge (the band is the baked model's). */
+export const RING_REGION_ID = "ring";
+export const ringRegion = (): Region => ({ id: RING_REGION_ID, outline: circleOutline(0, 0, RING_BAND_R[0], 720), kind: "band", fillet: Infinity });
+
+let joined: Junctions | null = null;
+/** Every lane and walk joined with each other and the ring's sidewalk (cached: pure data). */
+export function villageJunctions(): Junctions {
+  joined ??= joinPaths([ringRegion(), ...LANES.map(laneRegion)]);
+  return joined;
 }
 
 // ───────────────────────────────────────────── what stands clear of them ─────────────────────────────────────────────
 
 let laneCentres: Array<{ c: P2[]; half: number }> | null = null;
 
-/** Distance (m) from a spot to the nearest lane's edging outer face (negative: on the lane or its edging). */
+let fillFans: Array<{ fan: P2[]; minX: number; maxX: number; minZ: number; maxZ: number }> | null = null;
+
+/** Distance (m) from a spot to the nearest lane's edging outer face (negative: on the lane or its edging); the junctions' paved fillets count. */
 export function laneClearance(x: number, z: number): number {
   laneCentres ??= LANES.map((l) => ({ c: laneShape(l).centre, half: laneWidth(l) / 2 }));
+  fillFans ??= villageJunctions().fills.map((f) => ({
+    fan: f.fan,
+    minX: Math.min(...f.fan.map((p) => p.x)),
+    maxX: Math.max(...f.fan.map((p) => p.x)),
+    minZ: Math.min(...f.fan.map((p) => p.z)),
+    maxZ: Math.max(...f.fan.map((p) => p.z)),
+  }));
   let best = Infinity;
   for (const { c, half } of laneCentres) best = Math.min(best, polylineDistance(c, x, z) - half);
+  for (const f of fillFans) {
+    if (x < f.minX - best || x > f.maxX + best || z < f.minZ - best || z > f.maxZ + best) continue;
+    // inside a wedge the way out is over its arc (its other sides lie along paving)
+    const d = polygonDistance(f.fan, { x, z });
+    best = Math.min(best, d >= 0 ? d : -polylineDistance(f.fan.slice(1), x, z));
+  }
   return best - EDGE_PROFILE[EDGE_PROFILE.length - 1][0];
 }
 
@@ -513,58 +541,110 @@ export function addRibbon(
  * travel). The stone's mapping is the ring curb's own: 1 uv per metre, u along the stone, v down its face.
  */
 export function addEdging(b: TriBuilder, line: readonly P2[], outward: 1 | -1): void {
-  if (line.length < 2) return;
-  // outward normals per sample
+  const pts = outward === 1 ? line.slice() : line.slice().reverse();
+  addKerbRun(b, { pts, blend: pts.map(() => 0), closed: false });
+}
+
+/** A profile between the edging (0) and the ring's flush band (1). */
+const profileAt = (t: number): Array<[number, number]> =>
+  EDGE_PROFILE.map(([o, y], j) => [o + (BAND_PROFILE[j][0] - o) * t, y + (BAND_PROFILE[j][1] - y) * t]);
+
+/**
+ * A kerb run (pathJunctions.ts): the stone swept along `run.pts` (the paving's edge, the paving on its right, the stone growing to
+ * its left), its profile easing into the ring's flush band where `blend` goes to 1, mitred at corners, its raised ends capped.
+ * Its light is read at one spot (where it meets the band if it does, else its start) from the ring's stone.
+ */
+export function addKerbRun(b: TriBuilder, run: KerbRun, profile: (t: number) => Array<[number, number]> = profileAt): void {
+  const line = run.pts;
+  const n = line.length;
+  if (n < 2) return;
+  const light = run.bandEnd ?? line[0];
+  const at = (i: number): P2 => line[((i % n) + n) % n];
+  // each segment's outward normal (left of travel), then per point the mitred offset direction
+  const segN = (i: number): P2 => {
+    const a = at(i);
+    const c = at(i + 1);
+    const l = Math.hypot(c.x - a.x, c.z - a.z) || 1;
+    return { x: (c.z - a.z) / l, z: -(c.x - a.x) / l };
+  };
   const nrm = line.map((_p, i) => {
-    const a = line[Math.max(0, i - 1)];
-    const c = line[Math.min(line.length - 1, i + 1)];
-    const len = Math.hypot(c.x - a.x, c.z - a.z) || 1;
-    return { x: ((c.z - a.z) / len) * outward, z: (-(c.x - a.x) / len) * outward };
-  });
-  // the profile's segment normals (outward offset, up): rotate each segment's 2D normal
-  const segN = EDGE_PROFILE.slice(1).map((q, j) => {
-    const p = EDGE_PROFILE[j];
-    const dx = q[0] - p[0];
-    const dy = q[1] - p[1];
-    const len = Math.hypot(dx, dy) || 1;
-    // the profile walks from the cobble's edge up and over to the grass: its right-hand side faces out of the stone
-    return { o: -dy / len, y: dx / len };
-  });
-  const vertN = EDGE_PROFILE.map((_, j) => {
-    const a = segN[Math.max(0, j - 1)];
-    const c = segN[Math.min(segN.length - 1, j)];
-    const o = a.o + c.o;
-    const y = a.y + c.y;
-    const l = Math.hypot(o, y) || 1;
-    return { o: o / l, y: y / l };
+    const first = !run.closed && i === 0;
+    const last = !run.closed && i === n - 1;
+    const n0 = first ? segN(0) : segN(i - 1);
+    const n1 = last ? segN(n - 2) : segN(i);
+    let x = n0.x + n1.x;
+    let z = n0.z + n1.z;
+    const l = Math.hypot(x, z) || 1;
+    x /= l;
+    z /= l;
+    const k = 1 / Math.max(0.5, x * n1.x + z * n1.z);
+    return { x, z, k };
   });
   let along = 0;
   const rows: number[][] = [];
-  line.forEach((p, i) => {
-    if (i > 0) along += dist(line[i - 1], p);
+  const count = run.closed ? n + 1 : n;
+  for (let ii = 0; ii < count; ii++) {
+    const i = ii % n;
+    const p = line[i];
+    if (ii > 0) along += Math.hypot(p.x - line[(ii - 1) % n].x, p.z - line[(ii - 1) % n].z);
+    const prof = profile(run.blend[i] ?? 0);
+    // the profile's vertex normals (outward offset, up): averaged segment normals
+    const sn = prof.slice(1).map((q, j) => {
+      const dx = q[0] - prof[j][0];
+      const dy = q[1] - prof[j][1];
+      const l = Math.hypot(dx, dy);
+      return l < 1e-6 ? null : { o: -dy / l, y: dx / l };
+    });
     let s = 0;
     const ids: number[] = [];
-    EDGE_PROFILE.forEach(([off, y], j) => {
-      if (j > 0) s += Math.hypot(off - EDGE_PROFILE[j - 1][0], y - EDGE_PROFILE[j - 1][1]);
-      const n = vertN[j];
+    prof.forEach(([off, y], j) => {
+      if (j > 0) s += Math.hypot(off - prof[j - 1][0], y - prof[j - 1][1]);
+      const a = sn[Math.max(0, j - 1)] ?? sn[j] ?? { o: 0, y: 1 };
+      const c = sn[Math.min(sn.length - 1, j)] ?? a;
+      const o = a.o + c.o;
+      const yy = a.y + c.y;
+      const l = Math.hypot(o, yy) || 1;
       ids.push(
         b.add({
-          x: p.x + nrm[i].x * off,
+          x: p.x + nrm[i].x * off * nrm[i].k,
           y,
-          z: p.z + nrm[i].z * off,
-          nx: nrm[i].x * n.o,
-          ny: n.y,
-          nz: nrm[i].z * n.o,
+          z: p.z + nrm[i].z * off * nrm[i].k,
+          nx: (nrm[i].x * o) / l,
+          ny: yy / l,
+          nz: (nrm[i].z * o) / l,
           u: along,
           v: 1.003 - s,
-          sx: line[0].x,
-          sz: line[0].z,
+          sx: light.x,
+          sz: light.z,
         }),
       );
     });
     rows.push(ids);
+  }
+  const m = EDGE_PROFILE.length;
+  for (let i = 0; i + 1 < rows.length; i++) for (let j = 0; j + 1 < m; j++) b.quad(rows[i][j], rows[i + 1][j], rows[i][j + 1], rows[i + 1][j + 1]);
+  if (run.closed) return;
+  // the raised ends: the profile's face, closed along the ground
+  for (const [i, sgn] of [[0, -1], [n - 1, 1]] as const) {
+    if ((run.blend[i] ?? 0) > 0.98) continue; // flush into the band: nothing stands up
+    const t = sgn < 0 ? { x: line[1].x - line[0].x, z: line[1].z - line[0].z } : { x: line[n - 1].x - line[n - 2].x, z: line[n - 1].z - line[n - 2].z };
+    const tl = Math.hypot(t.x, t.z) || 1;
+    const prof = profile(run.blend[i] ?? 0);
+    const p = line[i];
+    const ids = prof.map(([off, y]) =>
+      b.add({ x: p.x + nrm[i].x * off * nrm[i].k, y, z: p.z + nrm[i].z * off * nrm[i].k, nx: (t.x / tl) * sgn, ny: 0, nz: (t.z / tl) * sgn, u: off, v: y, sx: light.x, sz: light.z }),
+    );
+    for (let j = 1; j + 1 < ids.length; j++) b.tri(ids[0], ids[j], ids[j + 1]);
+  }
+}
+
+/** A junction's paved fillet: a fan from the corner over the arc, on the walk's planar mapping. */
+export function addFill(b: TriBuilder, fan: readonly P2[], y = WALK_Y, light?: (p: P2) => { sx: number; sz: number; group: number }): void {
+  const ids = fan.map((p) => {
+    const [u, v] = walkUv(p.x, p.z);
+    return b.add({ x: p.x, y, z: p.z, nx: 0, ny: 1, nz: 0, u, v, ...(light ? light(p) : {}) });
   });
-  for (let i = 0; i + 1 < rows.length; i++) for (let j = 0; j + 1 < EDGE_PROFILE.length; j++) b.quad(rows[i][j], rows[i + 1][j], rows[i][j + 1], rows[i + 1][j + 1]);
+  for (let k = 1; k + 1 < ids.length; k++) b.tri(ids[0], ids[k], ids[k + 1]);
 }
 
 /** A crossing's connector: straight along the radius at angle `a`, from the plaza's edge to the road. */
@@ -591,16 +671,6 @@ export function addConnector(b: TriBuilder, a: number, halfW = CONNECTOR_HALF_W,
 
 const A_LANE_Y = (y: number): boolean => Math.abs(y - WALK_Y) < 0.0015;
 
-/** The point's lateral distance from the first leg of a lane (+ left), and how far along it. */
-function laneFrame(spec: LaneSpec, x: number, z: number): { lat: number; along: number } {
-  const p = spec.points[0];
-  const q = spec.points[1];
-  const l = Math.hypot(q.x - p.x, q.z - p.z);
-  const dx = (q.x - p.x) / l;
-  const dz = (q.z - p.z) / l;
-  return { lat: (x - p.x) * dz * -1 + (z - p.z) * dx, along: (x - p.x) * dx + (z - p.z) * dz };
-}
-
 /** Which triangles of a baked LM_walk mesh the new shapes replace. */
 export function isOldWalkTri(vy: readonly number[], cx: number, cz: number): "lane" | "connector" | null {
   if (!vy.every(A_LANE_Y)) return null;
@@ -610,18 +680,47 @@ export function isOldWalkTri(vy: readonly number[], cx: number, cz: number): "la
   return null;
 }
 
-/** Does the ring's outer curb triangle (all vertices low, at the sidewalk's edge) sit in a lane's opening? */
-export function inLaneOpening(spec: LaneSpec, vs: ReadonlyArray<readonly [number, number, number]>): boolean {
-  if (spec.start) return false; // a joining walk does not cross the ring's curb
+/** The stretches of the ring's flush band the lanes' mouths and their fillets take out: angle ranges [from, to] (counter-clockwise, rad). */
+export function ringBandCuts(j: Junctions = villageJunctions()): Array<[number, number]> {
+  return (j.cut[RING_REGION_ID] ?? []).map((run) => [Math.atan2(run[0].z, run[0].x), Math.atan2(run[run.length - 1].z, run[run.length - 1].x)]);
+}
+
+const angleFrom = (a: number, b: number): number => {
+  let d = b - a;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d <= -Math.PI) d += 2 * Math.PI;
+  return d;
+};
+
+/**
+ * A triangle of the ring's band (all vertices low, between the band's radii) that a cut reaches: the side of the cut's nearer
+ * end to keep (`keep(x, z) >= 0`; nothing of it when it lies wholly in the cut), else null.
+ */
+export function bandCut(cuts: ReadonlyArray<readonly [number, number]>, vs: ReadonlyArray<readonly [number, number, number]>): ((x: number, z: number) => number) | null {
+  if (vs.some((v) => v[1] > 0.05)) return null;
   const cx = (vs[0][0] + vs[1][0] + vs[2][0]) / 3;
   const cz = (vs[0][2] + vs[1][2] + vs[2][2]) / 3;
   const r = Math.hypot(cx, cz);
-  if (r < SIDEWALK_CURB_R[0] || r > SIDEWALK_CURB_R[1]) return false;
-  if (vs.some((v) => v[1] > 0.1)) return false;
-  return vs.some((v) => {
-    const f = laneFrame(spec, v[0], v[2]);
-    return Math.abs(f.lat) < laneWidth(spec) / 2 + 0.02 && f.along > 0;
-  });
+  if (r < RING_BAND_R[0] - 0.06 || r > RING_BAND_R[1] + 0.05) return null;
+  for (const [a0, a1] of cuts) {
+    const span = angleFrom(a0, a1) < 0 ? angleFrom(a0, a1) + 2 * Math.PI : angleFrom(a0, a1);
+    const inside = (x: number, z: number): boolean => {
+      const d = angleFrom(a0, Math.atan2(z, x));
+      return d >= 0 && d <= span;
+    };
+    if (!vs.some((v) => inside(v[0], v[2])) && !inside(cx, cz)) continue;
+    const dc = angleFrom(a0, Math.atan2(cz, cx));
+    if (Math.abs(dc) < Math.abs(angleFrom(a1, Math.atan2(cz, cx)))) {
+      // near the cut's start: keep what lies clockwise of it
+      const c = Math.cos(a0);
+      const s = Math.sin(a0);
+      return (x, z) => -(c * z - s * x);
+    }
+    const c = Math.cos(a1);
+    const s = Math.sin(a1);
+    return (x, z) => c * z - s * x;
+  }
+  return null;
 }
 
 /** Does a verge curb triangle (r ~30 / ~31) lie in a crossing's cut? */
@@ -698,7 +797,22 @@ export interface GeometryEdit {
   /** triangles (index offsets of the OLD geometry) that light the new vertices, per group: each group is its own light-map chart */
   sample: Record<number, number[]>;
   add: TriBuilder;
+  /** triangles (index offsets) cut down to where `keep(x, z) >= 0`, every attribute interpolated (nothing left: dropped) */
+  clip?: Map<number, (x: number, z: number) => number>;
   /** the stone mapping keeps its own uv; the walk's is planar (the builder's u, v are used as they are) */
+}
+
+/** A triangle clipped to `keep >= 0`: its corners as old-vertex blends (a, b, t: a + (b - a) t), in order. */
+function clipTri(i: readonly number[], pos: { getX(i: number): number; getZ(i: number): number }, keep: (x: number, z: number) => number): Array<[number, number, number]> {
+  const f = i.map((k) => keep(pos.getX(k), pos.getZ(k)));
+  const out: Array<[number, number, number]> = [];
+  for (let k = 0; k < 3; k++) {
+    const a = k;
+    const b = (k + 1) % 3;
+    if (f[a] >= 0) out.push([i[a], i[a], 0]);
+    if (f[a] >= 0 !== f[b] >= 0) out.push([i[a], i[b], f[a] / (f[a] - f[b])]);
+  }
+  return out;
 }
 
 /** A copy of `geo` without the dropped triangles and with the builder's triangles on the end. */
@@ -706,7 +820,11 @@ export function editGeometry(geo: BufferGeometry, edit: GeometryEdit): BufferGeo
   const idx = geo.getIndex()!;
   const pos = geo.getAttribute("position");
   const nv = edit.add.verts.length;
-  const total = pos.count + nv;
+  // the clipped triangles' corners (old-vertex blends), appended after the builder's
+  const clipped: Array<Array<[number, number, number]>> = [];
+  for (const [t, keep] of edit.clip ?? []) clipped.push(clipTri([idx.getX(t), idx.getX(t + 1), idx.getX(t + 2)], pos, keep));
+  const nc = clipped.reduce((n, c) => n + c.length, 0);
+  const total = pos.count + nv + nc;
   const samplers = new Map<number, (x: number, z: number) => Samp>();
   for (const [g, tris] of Object.entries(edit.sample)) samplers.set(Number(g), makeSampler(geo, tris));
   const out = new BufferGeometry();
@@ -735,8 +853,27 @@ export function editGeometry(geo: BufferGeometry, edit: GeometryEdit): BufferGeo
       if (C.itemSize > 3) C.setW(i, s.col[3] ?? 1);
     }
   });
+  let at = pos.count + nv;
+  const clipIdx: number[] = [];
+  for (const poly of clipped) {
+    const first = at;
+    for (const [a, b, t] of poly) {
+      for (const name of Object.keys(geo.attributes)) {
+        const src = geo.getAttribute(name) as BufferAttribute;
+        const dst = out.getAttribute(name) as BufferAttribute;
+        for (let c = 0; c < src.itemSize; c++) {
+          const va = src.array[a * src.itemSize + c] as number;
+          const vb = src.array[b * src.itemSize + c] as number;
+          (dst.array as Float32Array)[at * src.itemSize + c] = va + (vb - va) * t;
+        }
+      }
+      at++;
+    }
+    for (let k = 1; k + 1 < poly.length; k++) clipIdx.push(first, first + k, first + k + 1);
+  }
   const kept: number[] = [];
-  for (let t = 0; t < idx.count; t += 3) if (!edit.drop.has(t)) kept.push(idx.getX(t), idx.getX(t + 1), idx.getX(t + 2));
+  for (let t = 0; t < idx.count; t += 3) if (!edit.drop.has(t) && !edit.clip?.has(t)) kept.push(idx.getX(t), idx.getX(t + 1), idx.getX(t + 2));
+  kept.push(...clipIdx);
   for (const i of edit.add.index) kept.push(pos.count + i);
   const keepFrom = kept.length / 3 - edit.add.index.length / 3;
   out.setIndex(total > 65535 ? new Uint32BufferAttribute(kept, 1) : new Uint16BufferAttribute(kept, 1));
@@ -756,6 +893,7 @@ export interface GroundPatchStats {
   walkTrianglesRemoved: number;
   stoneTrianglesRemoved: number;
   trianglesAdded: number;
+  junctionFillets: number;
 }
 
 function findMesh(root: Object3D, material: string): Mesh | null {
@@ -776,7 +914,7 @@ function findMesh(root: Object3D, material: string): Mesh | null {
 
 /** Rebuild the lanes and the crossings' connectors in a clone of the village. `restore()` puts the originals back. */
 export function patchGroundPaths(root: Object3D): { stats: GroundPatchStats; restore(): void } {
-  const stats: GroundPatchStats = { lanesDrawn: 0, connectorsDrawn: 0, walkTrianglesRemoved: 0, stoneTrianglesRemoved: 0, trianglesAdded: 0 };
+  const stats: GroundPatchStats = { lanesDrawn: 0, connectorsDrawn: 0, walkTrianglesRemoved: 0, stoneTrianglesRemoved: 0, trianglesAdded: 0, junctionFillets: 0 };
   const undo: Array<() => void> = [];
   const walk = findMesh(root, "LM_walk");
   const stone = findMesh(root, "LM_stone");
@@ -807,15 +945,28 @@ export function patchGroundPaths(root: Object3D): { stats: GroundPatchStats; res
   }
   const wb = new TriBuilder();
   const sb = new TriBuilder();
-  const shapes = LANES.map((l) => ({ spec: l, shape: laneShape(l), cobble: laneCobble(l) }));
   const openLight = (): { sx: number; sz: number; group: number } => ({ sx: OPEN_WALK_LIGHT.x, sz: OPEN_WALK_LIGHT.z, group: 0 });
-  for (const { spec, shape } of shapes) {
-    const others = shapes.filter((o) => o.spec !== spec).map((o) => o.cobble);
-    addRibbon(wb, shape.left, shape.right, WALK_Y, spec.light === "open" ? openLight : undefined);
-    for (const run of edgingRuns(shape.edgeLeft, others)) addEdging(sb, run, 1);
-    for (const run of edgingRuns(shape.edgeRight, others)) addEdging(sb, run, -1);
+  const lightOf = (spec: LaneSpec): ((p: P2) => { sx: number; sz: number; group: number }) | undefined => {
+    const l = spec.light;
+    if (l === "open") return openLight;
+    if (l && l !== "lane") return () => ({ sx: l.x, sz: l.z, group: 0 });
+    return undefined;
+  };
+  for (const spec of LANES) {
+    const shape = laneShape(spec);
+    addRibbon(wb, shape.left, shape.right, WALK_Y, lightOf(spec));
     stats.lanesDrawn++;
   }
+  // the joins: the fillets' paved wedges (lit like the walk they belong to: a house's walk wears its one open tone) and every kerb
+  const joins = villageJunctions();
+  const specOf = new Map(LANES.map((l) => [l.id, l]));
+  for (const f of joins.fills) {
+    // a walk that reads its light at one spot lends it to the wedge (the lane beside it reads the same spot's tone there)
+    const one = f.regions.map((id) => specOf.get(id)).find((l) => l && l.light && l.light !== "lane");
+    addFill(wb, f.fan, WALK_Y, one ? lightOf(one) : undefined);
+  }
+  for (const run of joins.kerbs) addKerbRun(sb, run);
+  stats.junctionFillets = joins.fills.length;
   for (const a of CROSSING_ANGLES) {
     addConnector(wb, a);
     stats.connectorsDrawn++;
@@ -828,6 +979,8 @@ export function patchGroundPaths(root: Object3D): { stats: GroundPatchStats; res
   const spos = sg.getAttribute("position");
   const sidx = sg.getIndex()!;
   const sdrop = new Set<number>();
+  const sclip = new Map<number, (x: number, z: number) => number>();
+  const cuts = ringBandCuts(joins);
   const ssample: Record<number, number[]> = { 0: [] };
   for (let t = 0; t < sidx.count; t += 3) {
     const vs: Array<[number, number, number]> = [];
@@ -836,11 +989,15 @@ export function patchGroundPaths(root: Object3D): { stats: GroundPatchStats; res
       vs.push([spos.getX(i), spos.getY(i), spos.getZ(i)]);
     }
     const r = Math.hypot((vs[0][0] + vs[1][0] + vs[2][0]) / 3, (vs[0][2] + vs[1][2] + vs[2][2]) / 3);
-    if (CROSSING_ANGLES.some((a) => inConnectorCut(a, vs)) || LANES.some((l) => inLaneOpening(l, vs))) sdrop.add(t);
+    if (CROSSING_ANGLES.some((a) => inConnectorCut(a, vs))) sdrop.add(t);
+    else {
+      const keep = bandCut(cuts, vs);
+      if (keep) sclip.set(t, keep);
+    }
     if (r > 38.3 && r < 40) ssample[0].push(t); // the ring's outer curb lights the edgings
   }
-  const newStone = editGeometry(sg, { drop: sdrop, sample: ssample, add: sb });
-  stats.stoneTrianglesRemoved = sdrop.size;
+  const newStone = editGeometry(sg, { drop: sdrop, sample: ssample, add: sb, clip: sclip });
+  stats.stoneTrianglesRemoved = sdrop.size + sclip.size;
   stats.trianglesAdded = (wb.index.length + sb.index.length) / 3;
 
   walk.geometry = newWalk;
