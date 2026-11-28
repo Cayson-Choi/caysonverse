@@ -6,9 +6,10 @@
  * Ends: park — the park has been DRAWN (parkReady.ts); village / outside — the village's area is back, the village model on screen
  * (villageDrawn.ts), its vegetation dressed and a few frames drawn.
  *
- * "outside" (perf/return, 2026-11-28): the way out of the memorial hall, a house or a lot building on the light tier, where the
- * village's files were let go indoors and load again — "마을로 나가는 중…" from the press until the village is drawn, never the
- * empty ground it stands on.
+ * "outside" (perf/return, 2026-11-28; every tier since fix/flows-1129): the way out of the memorial hall, a house or a lot building —
+ * "마을로 나가는 중…" from the press until the village is drawn and the lot buildings stand (the PC's remount of the village took 4-7 s
+ * of plain dark screen, then the building you just left popped in), never the empty ground it stands on. On the light tier the
+ * village's files were let go indoors and load again.
  * A press the server never answers (nothing moved) is dropped after `NO_MOVE_MS`.
  */
 import { useSyncExternalStore } from "react";
@@ -26,6 +27,8 @@ export interface AreaLoadingState {
 export const NO_MOVE_MS = 3500;
 /** Frames drawn in the village after the way back before it counts as ready. */
 export const VILLAGE_READY_FRAMES = 6;
+/** The way out waits at most this long (ms) after the village is drawn for the lot buildings to show (a stalled texture never holds it). */
+export const LOTS_WAIT_MS = 5000;
 /** The screen stays at least this long (ms), so a fast arrival is a short fade, not a flash. */
 export const MIN_SHOWN_MS = 700;
 
@@ -74,6 +77,8 @@ export interface LoadInputs {
   vegDressed: boolean;
   /** village: the village model is on screen (villageDrawn.ts); absent = true (older callers) */
   villageDrawn?: boolean;
+  /** outside: the lot buildings are on screen too (lotsStore lotsPending; given up after LOTS_WAIT_MS); absent = true */
+  lotsShown?: boolean;
 }
 
 export type LoadStageId = "door" | "files" | "build" | "almost";
@@ -102,9 +107,12 @@ export function loadView(i: LoadInputs): LoadView {
   // the way out of a building: the village's files were already on their way from the door (VillageScene prefetchVillageReturn)
   if (i.area !== "village") return { done: false, stage: "door", progress: 0.06, title, subtitle: i.target === "outside" ? "마을 풍경을 불러오고 있어요" : "문을 열고 있어요" };
   const drawn = i.villageDrawn !== false;
-  const ready = drawn && i.vegDressed && i.villageFrames >= VILLAGE_READY_FRAMES;
+  // the way out of a building: the building you just left stands there when the screen lifts (fix/flows-1129, every tier)
+  const lots = i.target !== "outside" || i.lotsShown !== false;
+  const ready = drawn && i.vegDressed && lots && i.villageFrames >= VILLAGE_READY_FRAMES;
   if (ready) return { done: true, stage: "almost", progress: 1, title, subtitle: "거의 다 됐어요" };
   if (!drawn) return { done: false, stage: "files", progress: 0.1 + 0.55 * clamp01(i.downloaded), title, subtitle: "마을 풍경을 불러오고 있어요" };
   if (!i.vegDressed) return { done: false, stage: "build", progress: 0.75, title, subtitle: "나무와 꽃을 꾸미고 있어요" };
+  if (!lots) return { done: false, stage: "build", progress: 0.85, title, subtitle: "건물을 세우고 있어요" };
   return { done: false, stage: "almost", progress: 0.9, title, subtitle: "거의 다 됐어요" };
 }
