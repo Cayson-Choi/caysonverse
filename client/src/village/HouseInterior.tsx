@@ -49,6 +49,7 @@ import {
   patchHouseLightmapMaterial,
   patchHouseViewMaterial,
   resetHouseNight,
+  setHouseFloorLightGain,
 } from "./houseNight";
 import { HouseMirrorRig } from "./houseMirror";
 import type { HouseLamp } from "./houseLampGlow";
@@ -182,6 +183,8 @@ function HouseFloorScene({ n, floor, pose }: { n: HouseNumber; floor: HouseFloor
     };
   }, [n, urls.lightmapNight, wantsLightmap, nightWanted]);
   useEffect(() => () => resetHouseNight(), [n]);
+  // a floor whose bake came out too dim takes its light map scaled (houseNight.ts HOUSE_FLOOR_LIGHT_GAIN: house 4's upper floor)
+  useEffect(() => setHouseFloorLightGain(n, floor), [n, floor]);
   useEffect(() => {
     setHouseHearth(n);
     return () => setHouseHearth(0);

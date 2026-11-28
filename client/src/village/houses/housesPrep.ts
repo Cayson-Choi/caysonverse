@@ -434,11 +434,15 @@ export function oldHouseFootprints(houses: readonly SceneryHouse[] = VILLAGE_LAY
     const old = A7_MODEL_HOUSE_BOXES.filter((b) => b.id.startsWith(`${h.id}_porch_`)).map((b) => b.box);
     const span = (k: "minX" | "maxX" | "minZ" | "maxZ", pick: (...v: number[]) => number) => pick(fp[k], body[k], ...old.map((b) => b[k]));
     const porch: AABB = { minX: span("minX", Math.min), maxX: span("maxX", Math.max), minZ: span("minZ", Math.min), maxZ: span("maxZ", Math.max) };
+    // ...and back over the old body's whole depth: the old side beds ran along the side walls from the back corner to the old
+    // porch's front in one piece (houses 7 and 9: x 25.4..25.97, z -60.16..-51.8), triangles neither the body's box (it ends
+    // 1 m past the old body) nor a porch box starting at the body took whole, so their front 1.2 m stood out past the new beds
+    // as hollow stone troughs (QA 2026-11-28). Whatever low stands on the old body's ground is the old house's.
     switch (h.doorSide) {
-      case "s": porch.minZ = body.maxZ; porch.maxZ += OLD_PORCH_STEPS; break;
-      case "n": porch.maxZ = body.minZ; porch.minZ -= OLD_PORCH_STEPS; break;
-      case "e": porch.minX = body.maxX; porch.maxX += OLD_PORCH_STEPS; break;
-      case "w": porch.maxX = body.minX; porch.minX -= OLD_PORCH_STEPS; break;
+      case "s": porch.minZ = body.minZ; porch.maxZ += OLD_PORCH_STEPS; break;
+      case "n": porch.maxZ = body.maxZ; porch.minZ -= OLD_PORCH_STEPS; break;
+      case "e": porch.minX = body.minX; porch.maxX += OLD_PORCH_STEPS; break;
+      case "w": porch.maxX = body.maxX; porch.minX -= OLD_PORCH_STEPS; break;
     }
     out.push(boxFoot(porch, 0.25, 4.5, OLD_PORCH_MIN_TOP));
     const garden = box(`garden_${h.id}`);
