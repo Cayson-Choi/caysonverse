@@ -7,7 +7,7 @@ import { useViewStore } from "../stores/viewStore";
 import type { Pose, SeatState } from "../game/types";
 import { MAP_PLACES } from "./villagePlaces";
 import { cancelMapWalk, startMapWalk } from "./mapWalk";
-import { mapPlaceKey, mapPlaceZRange } from "./mapPlaceStack";
+import { CHIP_GAP_COARSE, CHIP_GAP_FINE, chipSpot, clashes, mapPlaceKey, mapPlaceZRange, type Box } from "./mapPlaceStack";
 import "./mapPlaces.css";
 
 /**
@@ -36,16 +36,33 @@ function press(fn: () => void) {
  */
 const overlaps = (r: DOMRect, d: DOMRect) => r.left < d.right + 4 && r.right > d.left - 4 && r.top < d.bottom + 2 && r.bottom > d.top - 2;
 
-/** Where "내 위치" (its resting rect `base`) may move so it touches none of `drawn`: the nearest of a few steps up and aside, inside the screen. */
+/**
+ * Where "내 위치" (its resting rect `base`) may move so it touches none of `drawn`: the nearest of a few steps up and aside, inside the
+ * screen — never more than two rows from its marker (fix/flows-1129: the phone's bigger chips pushed it 136 px up, far from the dot).
+ */
 export function meSpot(base: DOMRect, drawn: readonly DOMRect[], vw: number, vh: number): { dx: number; dy: number } | null {
   if (!drawn.some((d) => overlaps(base, d))) return { dx: 0, dy: 0 };
-  const steps: ReadonlyArray<readonly [number, number]> = [[0, -34], [0, -68], [-84, 0], [84, 0], [-84, -34], [84, -34], [0, -102], [0, 40], [-84, -68], [84, -68], [0, -136]];
+  const steps: ReadonlyArray<readonly [number, number]> = [[0, -34], [0, -68], [-84, 0], [84, 0], [-84, -34], [84, -34], [0, 40], [-84, -68], [84, -68], [-84, 40], [84, 40]];
   for (const [dx, dy] of steps) {
     const r = { left: base.left + dx, right: base.right + dx, top: base.top + dy, bottom: base.bottom + dy } as DOMRect;
     if (r.left < 4 || r.right > vw - 4 || r.top < 4 || r.bottom > vh - 4) continue;
     if (!drawn.some((d) => overlaps(r, d))) return { dx, dy };
   }
   return null;
+}
+
+/** The HUD's controls on screen (the chat bar, the buttons, the chat log): the map's chips keep clear of them. */
+function hudBoxes(): DOMRect[] {
+  const out: DOMRect[] = [];
+  for (const e of document.querySelectorAll<HTMLElement>("button, input, textarea, [role=group], .cv-chat-rows, .cv-hud-zone, .cv-hud-people")) {
+    if (e.closest(".cv-map-place, .cv-map-me")) continue;
+    const r = e.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    const cs = getComputedStyle(e);
+    if (cs.visibility === "hidden" || Number(cs.opacity) < 0.05) continue;
+    out.push(r);
+  }
+  return out;
 }
 
 export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
@@ -81,21 +98,50 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
     }
     const meBase = meOn ? me!.getBoundingClientRect() : null;
     const order = tags.current.map((t, i) => ({ t, i })).sort((a, b) => Number(b.t?.classList.contains("is-picked")) - Number(a.t?.classList.contains("is-picked")) || a.i - b.i);
-    const hits = (r: DOMRect) => drawn.some((d) => r.left < d.right + 4 && r.right > d.left - 4 && r.top < d.bottom + 2 && r.bottom > d.top - 2);
+    const gap = window.matchMedia?.("(pointer: coarse)").matches ? CHIP_GAP_COARSE : CHIP_GAP_FINE;
+    // the HUD's controls are taken from the start: a chip never sits under the chat bar or a button (the press would not reach it)
+    const hud = hudBoxes();
+    const taken: Box[] = [...hud];
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
     for (const { t } of order) {
       const tag = t?.firstElementChild as HTMLElement | null;
       if (!t || !tag) continue;
-      // the full name; where it would sit on another, the icon alone; where even that would, nothing (zoom in to see it)
+      // the full name, where it is or a small step away; where there is no room, the short form (the icon, a house's number) the
+      // same way; where even that has none, nothing (zoom in to see it)
       t.classList.remove("is-compact");
-      let r = tag.getBoundingClientRect();
-      if (hits(r) && !t.classList.contains("is-picked")) {
+      t.style.setProperty("--cv-place-dx", "0px");
+      t.style.setProperty("--cv-place-dy", "0px");
+      const picked = t.classList.contains("is-picked");
+      // in order: the full name near its place, the short form near it, then (under the HUD only) either a whole chip away
+      const full = tag.getBoundingClientRect();
+      let r = full;
+      let spot = picked ? { dx: 0, dy: 0 } : chipSpot(full, taken, vw, vh, gap);
+      if (!spot) {
         t.classList.add("is-compact");
-        r = tag.getBoundingClientRect();
+        const short = tag.getBoundingClientRect();
+        r = short;
+        spot = chipSpot(short, taken, vw, vh, gap);
+        // a whole chip away only out from under the HUD (the chat bar): crowded by other chips it never takes a neighbour's place
+        if (!spot && hud.some((d) => clashes(full, d, gap))) {
+          spot = chipSpot(full, taken, vw, vh, gap, true);
+          if (spot) {
+            t.classList.remove("is-compact");
+            r = full;
+          } else spot = chipSpot(short, taken, vw, vh, gap, true);
+        }
       }
-      const hit = hits(r) && !t.classList.contains("is-picked");
-      t.style.visibility = hit ? "hidden" : "";
+      t.style.visibility = spot ? "" : "hidden";
+      if (!spot) continue;
+      if (spot.dx || spot.dy) {
+        t.style.setProperty("--cv-place-dx", spot.dx + "px");
+        t.style.setProperty("--cv-place-dy", spot.dy + "px");
+      }
       // the picked place keeps its card's room too (the card stays readable over the chips around it)
-      if (!hit) drawn.push(t.classList.contains("is-picked") ? t.getBoundingClientRect() : r);
+      const box = picked ? t.getBoundingClientRect() : r;
+      const moved = { left: box.left + spot.dx, right: box.right + spot.dx, top: box.top + spot.dy, bottom: box.bottom + spot.dy } as DOMRect;
+      taken.push(moved);
+      drawn.push(moved);
     }
     if (me && meBase) {
       const spot = meSpot(meBase, drawn, window.innerWidth, window.innerHeight);
@@ -135,6 +181,8 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
               >
                 <span aria-hidden="true">{m.icon}</span>
                 <span className="cv-map-place-name">{m.name}</span>
+                {/* the short form on a crowded map: a house keeps its number (fix/flows-1129: an icon-only house chip) */}
+                {m.id.startsWith("house_") && <span className="cv-map-place-short">{m.name.replace(/\s*집$/, "")}</span>}
               </button>
               {picked === m.id && (
                 <div className="cv-map-place-card" onPointerDown={(e) => e.stopPropagation()}>

@@ -7,8 +7,11 @@
   font-family: "Noto Sans KR", system-ui, sans-serif;
   user-select: none;
   -webkit-user-select: none;
+  /* a small step off its place where it would sit on another chip or the HUD (MapPlaces chipSpot) */
+  transform: translate(var(--cv-place-dx, 0px), var(--cv-place-dy, 0px));
 }
 .cv-map-place-tag {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -38,6 +41,31 @@
 }
 .cv-map-place.is-compact .cv-map-place-name {
   display: none;
+}
+/* a house's short form keeps its number ("🏠 8번"): never an icon-only house chip */
+.cv-map-place-short {
+  display: none;
+}
+.cv-map-place.is-compact .cv-map-place-short {
+  display: inline;
+}
+/* a phone: bigger chips, and a 48 px tall press each (the chips keep 12 px apart: MapPlaces CHIP_GAP_COARSE) */
+@media (pointer: coarse) {
+  .cv-map-place-tag,
+  .cv-map-place.is-house .cv-map-place-tag {
+    min-height: 36px;
+    padding: 4px 12px;
+    font-size: 14px;
+  }
+  .cv-map-place.is-house .cv-map-place-tag {
+    padding: 4px 10px;
+    font-size: 13px;
+  }
+  .cv-map-place-tag::after {
+    content: "";
+    position: absolute;
+    inset: -6px -4px;
+  }
 }
 .cv-map-place-card {
   display: grid;

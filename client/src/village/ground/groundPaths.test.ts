@@ -18,14 +18,20 @@ import {
   addRibbon,
   editGeometry,
   inConnectorCut,
-  inLaneOpening,
   isOldWalkTri,
   laneClearance,
   laneCobble,
   laneShape,
   laneWidth,
-  edgingRuns,
   houseSteps,
+  villageJunctions,
+  laneRegion,
+  ringBandCuts,
+  bandCut,
+  RING_BAND_R,
+  RING_REGION_ID,
+  addKerbRun,
+  BAND_PROFILE,
   polylineDistance,
   smoothPolyline,
   walkUv,
@@ -122,9 +128,17 @@ describe("what the patch takes out", () => {
     expect(inConnectorCut(a, at(0.5, -30.3))).toBe(true);
     expect(inConnectorCut(a, at(8, -29.5))).toBe(false);
     expect(inConnectorCut(a, at(0.5, -34))).toBe(false); // the road
-    const n = LANES.find((l) => l.id === "n")!;
-    expect(inLaneOpening(n, at(0.4, -39))).toBe(true);
-    expect(inLaneOpening(n, at(6, -39))).toBe(false);
+    // the ring's band (r 38.86 .. 39) in the north lane's mouth: wholly cut; 6 m east: kept; at the fillet's end: clipped there
+    const band = (x: number, z: number) => [[x, 0.01, z], [x + 0.3, 0.01, z], [x, 0.01, z - 0.1]] as [number, number, number][];
+    const cuts = ringBandCuts();
+    const mouth = bandCut(cuts, band(0.4, -38.88))!;
+    expect(mouth).not.toBeNull();
+    expect([[0.4, -38.88], [0.7, -38.88], [0.4, -38.98]].every(([x, z]) => mouth(x, z) < 0)).toBe(true);
+    expect(bandCut(cuts, band(6, -38.45))).toBeNull();
+    // the north lane's west fillet ends 3 m west of the centre line (R 1.5 off the lane's 1.5 m half width): kept beyond it
+    const edge = bandCut(cuts, band(-3.1, -38.76))!;
+    expect(edge(-3.1, -38.76)).toBeGreaterThan(0);
+    expect(edge(-2.8, -38.76)).toBeLessThan(0);
   });
 });
 
@@ -324,20 +338,17 @@ describe("every path ends straight on its door", () => {
   }, 30_000);
 
   it("a walk that joins another paving has no kerb across the join, and the paving it joins has none across its mouth", () => {
-    const cobbles = LANES.map((l) => ({ id: l.id, c: laneCobble(l) }));
-    for (const l of LANES.filter((x) => x.start)) {
-      const own = cobbles.find((c) => c.id === l.id)!.c;
-      const s = laneShape(l);
-      const others = cobbles.filter((c) => c.id !== l.id).map((c) => c.c);
-      for (const run of [...edgingRuns(s.edgeLeft, others), ...edgingRuns(s.edgeRight, others)])
-        for (const p of run) for (const o of others) expect(polylineDistance(o.mid, p.x, p.z)).toBeGreaterThanOrEqual(o.half + 0.08 - 1e-9);
-      // the joined paving's edging, cut where this walk's cobble meets it
-      for (const other of LANES.filter((x) => x !== l)) {
-        const os = laneShape(other);
-        for (const run of [...edgingRuns(os.edgeLeft, [own]), ...edgingRuns(os.edgeRight, [own])])
-          for (const p of run) expect(polylineDistance(own.mid, p.x, p.z)).toBeGreaterThanOrEqual(own.half + 0.08 - 1e-9);
-      }
-    }
+    // the stone's middle (6 cm out from the paving's edge) never stands on another walk's cobble
+    const j = villageJunctions();
+    const cobbles = LANES.map((l) => laneCobble(l));
+    for (const run of j.kerbs)
+      run.pts.forEach((p, i) => {
+        const a = run.pts[Math.max(0, i - 1)];
+        const b = run.pts[Math.min(run.pts.length - 1, i + 1)];
+        const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        const m = { x: p.x + ((b.z - a.z) / l) * 0.06, z: p.z - ((b.x - a.x) / l) * 0.06 };
+        for (const o of cobbles) expect(polylineDistance(o.mid, m.x, m.z), `kerb at (${m.x.toFixed(2)}, ${m.z.toFixed(2)})`).toBeGreaterThan(o.half - 0.06);
+      });
   });
 
   it("the new edging survives the old houses' trim (its triangles are kept past TRIM_KEEP_FROM)", () => {
@@ -353,5 +364,118 @@ describe("every path ends straight on its door", () => {
     expect(t.removed).toBe(1);
     expect(t.geometry.getIndex()!.count).toBe(3);
     expect(t.geometry.userData[TRIM_KEEP_FROM]).toBe(0);
+  });
+});
+
+// owner 2026-11-29, the temple's and the chapel's lanes at night: "이어지는 부분을 좀 봐봐 뭔가 부드럽게 이어지지 않잖아" — a V of
+// grass where a walk forks off, kerbs stopping short, the lanes' edging ending abruptly at the sidewalk's band
+describe("where the paths meet", () => {
+  const j = villageJunctions();
+  const regions = [{ id: RING_REGION_ID, outline: null as null | { x: number; z: number }[] }, ...LANES.map((l) => ({ id: l.id, outline: laneRegion(l).outline }))];
+  const inside = (poly: readonly { x: number; z: number }[], p: { x: number; z: number }): boolean => {
+    let c = false;
+    for (let i = 0, k = poly.length - 1; i < poly.length; k = i++) {
+      const a = poly[i];
+      const b = poly[k];
+      if (a.z > p.z !== b.z > p.z && p.x < ((b.x - a.x) * (p.z - a.z)) / (b.z - a.z) + a.x) c = !c;
+    }
+    return c;
+  };
+  const onPaving = (p: { x: number; z: number }): string | null => {
+    if (Math.hypot(p.x, p.z) < RING_BAND_R[0]) return RING_REGION_ID;
+    for (const r of regions) if (r.outline && inside(r.outline, p)) return r.id;
+    for (const f of j.fills) if (inside(f.fan, p)) return `fill ${f.regions.join("/")}`;
+    return null;
+  };
+
+  it("every junction is found from the data: each lane's and front walk's two corners on the sidewalk, each walk's two on the paving it leaves", () => {
+    const pairs = j.corners.map((c) => [c.a, c.b].sort().join("+"));
+    for (const l of LANES.filter((x) => !x.start)) expect(pairs.filter((p) => p === [RING_REGION_ID, l.id].sort().join("+")), l.id).toHaveLength(2);
+    const tees: Record<string, string> = { walk_house_4: "walk_house_10", walk_house_7: "ne", walk_house_9: "nw", walk_house_6: "walk_house_3", walk_house_8: "walk_house_4" };
+    for (const [walk, from] of Object.entries(tees)) expect(pairs.filter((p) => p === [walk, from].sort().join("+")), walk).toHaveLength(2);
+    expect(j.corners).toHaveLength(2 * LANES.filter((x) => !x.start).length + 2 * Object.keys(tees).length);
+  });
+
+  it("every corner is rounded (a kerb radius, its wedge paved), except house 8's walk's beside house 4's door step", () => {
+    const sharp = j.corners.filter((c) => !c.centre).map((c) => `${c.a}+${c.b} (${c.at.x.toFixed(1)}, ${c.at.z.toFixed(1)})`);
+    expect(sharp).toEqual(["walk_house_4+walk_house_8 (-33.6, 34.6)"]);
+    for (const c of j.corners.filter((x) => x.centre)) expect(c.r, `${c.a}+${c.b}`).toBeGreaterThanOrEqual(0.5);
+    expect(j.fills).toHaveLength(j.corners.length - 1);
+  });
+
+  it("no kerb stone stands on any paving (another walk's, a lane's, the sidewalk, a fillet's wedge)", () => {
+    const bad: string[] = [];
+    for (const run of j.kerbs)
+      run.pts.forEach((p, i) => {
+        if (run.blend[i] > 0.5) return; // easing into the band: it is the band
+        const a = run.pts[Math.max(0, i - 1)];
+        const b = run.pts[Math.min(run.pts.length - 1, i + 1)];
+        const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+        // the stone's middle, 6 cm out from the paving's edge (its left)
+        const m = { x: p.x + ((b.z - a.z) / l) * 0.06, z: p.z - ((b.x - a.x) / l) * 0.06 };
+        const on = onPaving(m);
+        if (on) bad.push(`(${m.x.toFixed(2)}, ${m.z.toFixed(2)}) on ${on}`);
+      });
+    expect(bad).toEqual([]);
+  });
+
+  it("the paving's edge is kerbed all round a junction: every run is continuous (no turn sharper than 25 degrees) and ends only at a door, a walk's open end or the sidewalk's band", () => {
+    const openEnd = (p: { x: number; z: number }): boolean =>
+      LANES.some((l) => Math.abs(l.end.a * p.x + l.end.b * p.z - l.end.c) < 2e-3 || (!!l.start && Math.abs(l.start.a * p.x + l.start.b * p.z - l.start.c) < 2e-3));
+    for (const run of j.kerbs) {
+      for (let i = 2; i < run.pts.length; i++) {
+        const a = Math.atan2(run.pts[i - 1].z - run.pts[i - 2].z, run.pts[i - 1].x - run.pts[i - 2].x);
+        const b = Math.atan2(run.pts[i].z - run.pts[i - 1].z, run.pts[i].x - run.pts[i - 1].x);
+        let d = Math.abs(b - a);
+        if (d > Math.PI) d = 2 * Math.PI - d;
+        expect(d, `turn at (${run.pts[i - 1].x.toFixed(2)}, ${run.pts[i - 1].z.toFixed(2)})`).toBeLessThan(0.45);
+      }
+      for (const [k, p] of [[0, run.pts[0]], [run.pts.length - 1, run.pts[run.pts.length - 1]]] as const) {
+        const ok = run.blend[k] > 0.999 ? Math.abs(Math.hypot(p.x, p.z) - RING_BAND_R[0]) < 2e-3 : openEnd(p);
+        expect(ok, `run end at (${p.x.toFixed(2)}, ${p.z.toFixed(2)})`).toBe(true);
+      }
+    }
+    // each fillet's arc lies in one run, in order, between the two edges it joins
+    for (const f of j.fills) {
+      const arc = f.fan.slice(1);
+      const run = j.kerbs.find((r) => r.pts.some((p) => Math.hypot(p.x - arc[0].x, p.z - arc[0].z) < 1e-6));
+      expect(run, `arc at (${arc[0].x.toFixed(2)}, ${arc[0].z.toFixed(2)})`).toBeDefined();
+      const i0 = run!.pts.findIndex((p) => Math.hypot(p.x - arc[0].x, p.z - arc[0].z) < 1e-6);
+      arc.forEach((p, k) => expect(Math.hypot(run!.pts[i0 + k].x - p.x, run!.pts[i0 + k].z - p.z)).toBeLessThan(1e-6));
+    }
+  });
+
+  it("the edging eases into the sidewalk's flush band (raised on the lane, band-high where it meets the band, the band cut exactly there)", () => {
+    const bandRuns = j.kerbs.filter((r) => r.bandEnd);
+    expect(bandRuns).toHaveLength(2 * LANES.filter((x) => !x.start).length);
+    const cuts = ringBandCuts();
+    for (const r of bandRuns) {
+      const e = r.bandEnd!;
+      // the band's cut stops where the run starts
+      const a = Math.atan2(e.z, e.x);
+      expect(cuts.some(([c0, c1]) => Math.abs(Math.atan2(Math.sin(a - c0), Math.cos(a - c0))) < 1e-6 || Math.abs(Math.atan2(Math.sin(a - c1), Math.cos(a - c1))) < 1e-6)).toBe(true);
+      // the stone there is the band's profile, the far end a full kerb
+      const b = new TriBuilder();
+      addKerbRun(b, r);
+      const end = r.blend[0] > 0.999 ? 0 : r.pts.length - 1;
+      const row = b.verts.slice(end * BAND_PROFILE.length, (end + 1) * BAND_PROFILE.length);
+      expect(Math.max(...row.slice(1).map((v) => v.y))).toBeCloseTo(0.01, 4); // (its first point is the cobble's edge)
+      expect(Math.max(...b.verts.map((v) => v.y))).toBeCloseTo(EDGE_PROFILE[2][1], 4);
+    }
+  });
+
+  it("the fillets' wedges stay on open ground (no wall, bed, trunk or post) and keep the lanes' triangle budget small", () => {
+    const tris = j.fills.reduce((n, f) => n + f.fan.length - 2, 0);
+    expect(tris).toBeLessThan(600);
+    const kerbPts = j.kerbs.reduce((n, r) => n + r.pts.length, 0);
+    expect(kerbPts * 10).toBeLessThan(25000);
+    const hits: string[] = [];
+    for (const f of j.fills)
+      for (const b of villageGeometry.obstacles) {
+        if (b.maxX - b.minX > 40 || b.maxZ - b.minZ > 40) continue;
+        for (const p of f.fan.slice(1))
+          if (p.x > b.minX - 0.12 && p.x < b.maxX + 0.12 && p.z > b.minZ - 0.12 && p.z < b.maxZ + 0.12) hits.push(`${f.regions.join("/")} (${p.x.toFixed(1)}, ${p.z.toFixed(1)}) in ${JSON.stringify(b)}`);
+      }
+    expect(hits).toEqual([]);
   });
 });

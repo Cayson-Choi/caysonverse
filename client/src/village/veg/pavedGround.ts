@@ -73,5 +73,14 @@ export function offPaving(x: number, z: number, margin: number): { x: number; z:
     px += (gx / n) * 0.1;
     pz += (gz / n) * 0.1;
   }
+  if (pavedClearance(px, pz) >= margin) return { x: px, z: pz };
+  // caught where two pavings' slopes meet (a junction's paved fillet beside a lane): the nearest clear spot round the start
+  for (let r = 0.1; r <= 4; r += 0.1)
+    for (let k = 0; k < 48; k++) {
+      const a = (k / 48) * Math.PI * 2;
+      const qx = x + Math.cos(a) * r;
+      const qz = z + Math.sin(a) * r;
+      if (pavedClearance(qx, qz) >= margin) return { x: qx, z: qz };
+    }
   return { x: px, z: pz };
 }

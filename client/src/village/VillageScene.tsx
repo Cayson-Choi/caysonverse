@@ -466,10 +466,11 @@ function VillageDoors({ pose }: { pose: Pose }) {
       });
       // the park's door: the loading screen stands from this press until the other side is drawn (areaLoading.ts)
       if (target.id === PARK_DOOR_ID && doorFade.covered()) beginAreaLoading(localArea() === "park" ? "village" : "park");
-      // a building's way out on the light tier: its files come again (started at the pad), and "마을로 나가는 중…" stands until the
-      // village is drawn — never the empty ground it stands on (perf/return)
+      // a building's way out: "마을로 나가는 중…" stands until the village and the lot buildings are drawn — never the empty ground they
+      // stand on (perf/return; every tier since fix/flows-1129: the PC's remount was 4-7 s of plain dark, then the building popped in).
+      // On the light tier the village's files come again too (started at the pad; prefetchVillageReturn does nothing on the rich tier).
       const from = localArea();
-      if (!stair && isIndoorArea(from) && isWayOut(from, target.id) && !holdsVillageFiles(tier, from) && doorFade.covered()) {
+      if (!stair && isIndoorArea(from) && isWayOut(from, target.id) && doorFade.covered()) {
         prefetchVillageReturn(tier);
         beginAreaLoading("outside");
       }

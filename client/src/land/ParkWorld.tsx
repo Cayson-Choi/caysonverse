@@ -43,6 +43,7 @@ import { ParkBenches } from "./ParkBenches";
 import { ParkVegetation } from "./ParkVegetation";
 import type { VillageTier } from "../village/villageModelPrep";
 import { GeoBuilder, type V3 } from "./geoBuilder";
+import { fillOwner, padGeometry, parkJunctions, parkKerbGeometry, type PadRect } from "./parkPaths";
 import { GRASS_VARIATION_PARS } from "../village/grassVariation";
 import { buildParkTerrain } from "./parkTerrain";
 import { parkSkyTexture } from "./parkSkyTexture";
@@ -72,8 +73,6 @@ const PINE_URL = isTouchDevice ? PARK_PINE_URL_LO : PARK_PINE_URL_HI;
 /** Built once per page (a suspended or re-mounted park must not paint the sky or grow the terrain again: ~100-300 ms each on a phone). */
 let skyCache: Texture | null = null;
 let terrainCache: BufferGeometry | null = null;
-const X: V3 = [1, 0, 0];
-const Y: V3 = [0, 1, 0];
 
 const setRepeat = (m: MeshStandardMaterial, rx: number, ry: number): void => {
   for (const t of [m.map, m.normalMap, m.roughnessMap]) t?.repeat.set(rx, ry);
@@ -142,69 +141,6 @@ function brassInlay(r0: number, r1: number): BufferGeometry {
   return new LatheGeometry(pts, 96).rotateX(Math.PI / 2); // the meshes are laid with rotation-x -90 deg
 }
 
-/** A paved rectangle on the ground: centre x, z, size along x, z, material key, and the short ends left open (no kerb: "w" x-, "e" x+). */
-type PadRect = readonly [number, number, number, number, string, string?];
-
-/** The runs of `[a, b]` (sampled every 5 cm) where `free(t)` holds. */
-function freeRuns(a: number, b: number, free: (t: number) => boolean, step = 0.05): Array<[number, number]> {
-  const runs: Array<[number, number]> = [];
-  const n = Math.max(1, Math.round((b - a) / step));
-  let start: number | null = null;
-  for (let k = 0; k <= n; k++) {
-    const t = a + ((b - a) * k) / n;
-    if (free(t)) start ??= t;
-    else if (start !== null) {
-      if (t - start > 0.1) runs.push([start, t]);
-      start = null;
-    }
-  }
-  if (start !== null && b - start > 0.1) runs.push([start, b]);
-  return runs;
-}
-
-/** A granite kerb round each paved pad and the plaza; cut exactly where another pad (or the plaza) meets it (2026-11-28: it was cut
- * a whole 2 m piece at a time, leaving stubs across a narrow walk's mouth). */
-function parkKerb(pads: readonly PadRect[], plaza: { x: number; z: number; radius: number }): BufferGeometry {
-  const b = new GeoBuilder();
-  const colour: V3 = [0.62, 0.6, 0.55];
-  const K = 0.07; // half the kerb's width: its line stands this far outside the paving's edge
-  const insideOther = (x: number, z: number, skip: number): boolean =>
-    pads.some((p, i) => i !== skip && Math.abs(x - p[0]) < p[2] / 2 + K && Math.abs(z - p[1]) < p[3] / 2 + K) ||
-    (skip !== -1 && Math.hypot(x - plaza.x, z - plaza.z) < plaza.radius + K);
-  const lay = (runs: Array<[number, number]>, at: (t: number) => [number, number], dir: V3) => {
-    for (const [r0, r1] of runs) {
-      const n = Math.max(1, Math.round((r1 - r0) / 2));
-      for (let k = 0; k < n; k++) {
-        const t = r0 + ((k + 0.5) * (r1 - r0)) / n;
-        const [x, z] = at(t);
-        b.box([x, 0.04, z], dir, Y, (r1 - r0) / n / 2 + 0.005, 0.04, K, colour);
-      }
-    }
-  };
-  pads.forEach(([cx, cz, w, d, , open], i) => {
-    for (const sgn of [-1, 1]) {
-      // the two long edges (along x) and the two short ends (along z), each where nothing else is paved
-      const z = cz + sgn * (d / 2 + K);
-      const x0 = cx - w / 2 - (open?.includes("w") ? 0 : 2 * K); // (round the corners, but not past an open end)
-      const x1 = cx + w / 2 + (open?.includes("e") ? 0 : 2 * K);
-      lay(freeRuns(x0, x1, (t) => !insideOther(t, z, i)), (t) => [t, z], X);
-      if (open?.includes(sgn < 0 ? "w" : "e")) continue;
-      const x = cx + sgn * (w / 2 + K);
-      lay(freeRuns(cz - d / 2, cz + d / 2, (t) => !insideOther(x, t, i)), (t) => [x, t], [0, 0, 1]);
-    }
-  });
-  const seg = 72;
-  for (let k = 0; k < seg; k++) {
-    const a = ((k + 0.5) / seg) * Math.PI * 2;
-    const r = plaza.radius + 0.07;
-    const x = plaza.x + Math.cos(a) * r;
-    const z = plaza.z + Math.sin(a) * r;
-    if (pads.some((p) => Math.abs(x - p[0]) < p[2] / 2 + 0.3 && Math.abs(z - p[1]) < p[3] / 2 + 0.3)) continue;
-    b.box([x, 0.04, z], [-Math.sin(a), 0, Math.cos(a)], Y, (Math.PI * 2 * r) / seg / 2 + 0.02, 0.04, 0.07, colour);
-  }
-  return b.build();
-}
-
 function Ground({ all }: { all: Texture[] }) {
   const grass = useMemo(() => {
     // the village lawn's own set (Poly Haven leafy_grass), graded green-gold like the village lawn (GROUND_GRADE LM_grass: sunny, lime; the raw albedo is dry straw)
@@ -251,7 +187,7 @@ function Ground({ all }: { all: Texture[] }) {
       [2, -13, 18, 12, "p"], // the station apron: paving at the foot of the platform's north steps (the boarding pad)
       // the shops' front walks, from the promenade's edge to each door's step (open at the step's end)
       ...PARK_SHOP_WALKS.map((r): PadRect => [(r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2, r.maxX - r.minX, r.maxZ - r.minZ, "p", r.minX < 40 ? "w" : "e"]),
-    ] as const;
+    ] as readonly PadRect[];
   }, []);
   const setsPave = useMemo(() => pickSet(all, "PavingStones070"), [all]);
   const setsGravel = useMemo(() => pickSet(all, "Gravel023"), [all]);
@@ -268,14 +204,17 @@ function Ground({ all }: { all: Texture[] }) {
       ),
     [pads, setsPave, setsGravel],
   );
-  const rects = pads.map(([cx, cz, w, d], i) => (
-    <mesh key={i} rotation-x={-Math.PI / 2} position={[cx, 0.03, cz]} material={rectMats[i]} receiveShadow>
-      <planeGeometry args={[w, d]} />
-    </mesh>
-  ));
-  // a granite kerb (14 cm wide, 8 cm over the paving) round every paved pad and the plaza, so none is a sticker on the lawn; where two paved
-  // pads meet the kerb stops (no kerb across a crossing)
-  const kerbGeo = useMemo(() => (groundOld() ? new BufferGeometry() : parkKerb(pads.filter((p) => p[4] === "p"), PARK_PLAZA)), [pads]);
+  // the pads and the plaza joined as one paving (parkPaths.ts, owner 2026-11-29): the inside corners where they meet rounded and
+  // paved as the (larger) paved pad, a granite kerb (14 cm wide, 8 cm over the lawn) round the whole outline, unbroken round the
+  // corners, none across a join (the gravel approach has none of its own)
+  const joins = useMemo(() => (groundOld() ? null : parkJunctions(pads, PARK_PLAZA)), [pads]);
+  const padGeos = useMemo(
+    () =>
+      pads.map((p, i) => padGeometry(p, (joins?.fills ?? []).filter((f) => fillOwner(pads, f.regions) === i).map((f) => f.fan))),
+    [pads, joins],
+  );
+  const rects = pads.map((_p, i) => <mesh key={i} position={[0, 0.03, 0]} geometry={padGeos[i]} material={rectMats[i]} receiveShadow />);
+  const kerbGeo = useMemo(() => (joins ? parkKerbGeometry(joins) : new BufferGeometry()), [joins]);
   const kerbMat = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 }), []);
   const plazaMat = useMemo(() => parkMaterial(setsPave, (PARK_PLAZA.radius * 2) / 3, { color: new Color("#e9dfd2"), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 }), [setsPave]);
   return (
