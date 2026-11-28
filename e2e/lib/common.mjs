@@ -10,8 +10,17 @@
 //
 // Page code reaches the app's modules through `window.__imp(path)`: it imports the SAME module instance the app
 // loaded (Vite appends ?t=… versions; a plain import("/src/…") would create a second copy with its own state).
+//
+// A step never hangs the run (2026-11-28: lots2-walk sat 70 minutes in its phone step on a page call that never came
+// back): every step has a watchdog, and every page call is tracked (what, from where in the script, since when), so a
+// step past its limit fails naming what it still waits on, and the pages it hung on are closed (see run.step).
+//   CV_E2E_STEP_MINUTES=10   every step's limit (default 10 minutes; 0 = no watchdog), stretched by CV_E2E_SLOW;
+//                            run.step(title, fn, { minutes }) gives one step its own
+//   CV_E2E_WAIT_LOG=90       a page call pending this long (s, × CV_E2E_SLOW) is logged ("[wait] …") with what the page
+//                            is doing (answering? drawing frames? its script busy where?), again every 5 minutes
 
 import { chromium } from "playwright";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -32,6 +41,120 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const SLOW = Math.max(1, Number(process.env.CV_E2E_SLOW || 1));
 export const r2 = (n) => Math.round(n * 100) / 100;
 
+// ───────────────────────────────────── the step watchdog (see the header) ─────────────────────────────────────
+
+const envNumber = (key, fallback) => {
+  const v = process.env[key];
+  return v === undefined || v === "" || !Number.isFinite(Number(v)) ? fallback : Number(v);
+};
+/** Every step's watchdog in minutes (CV_E2E_STEP_MINUTES, 0 = none); run.step's `{ minutes }` gives one step its own. */
+export const STEP_MINUTES = envNumber("CV_E2E_STEP_MINUTES", 10);
+/** A page call pending this long (ms) is logged with what the page is doing. */
+const WAIT_LOG_MS = envNumber("CV_E2E_WAIT_LOG", 90) * 1000 * SLOW;
+const TIMED_OUT = Symbol("timed out");
+/** The step a piece of script runs for (its checks are filed under it, its page calls too). */
+const stepScope = new AsyncLocalStorage();
+
+/** 38s, 4m05s. */
+export const fmtMs = (ms) => {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+};
+/** `promise`, or TIMED_OUT when it has not settled in `ms`. */
+function within(promise, ms) {
+  let t;
+  return Promise.race([promise, new Promise((res) => (t = setTimeout(res, ms, TIMED_OUT)))]).finally(() => clearTimeout(t));
+}
+
+/** Where in the e2e scripts a call is made: "waitIdle (e2e/lib/common.mjs:269) < walkPlanned (e2e/lots2-walk.mjs:169) < …". */
+function callSite() {
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 40;
+  const stack = new Error().stack ?? "";
+  Error.stackTraceLimit = limit;
+  const out = [];
+  for (const line of stack.split("\n").slice(1)) {
+    const m = /^at (?:async )?(?:(.+?) \()?(.+?):(\d+):\d+\)?$/.exec(line.trim());
+    if (!m) continue;
+    const file = m[2].replace(/\\/g, "/");
+    const at = file.lastIndexOf("/e2e/");
+    const fn = (m[1] ?? "<anonymous>").replace(/ \[as [^\]]+\]$/, "");
+    if (at < 0 || /trackedCall|callSite/.test(fn)) continue;
+    const where = file.slice(at + 1);
+    if (where === "e2e/lib/common.mjs" && (fn === "<anonymous>" || fn.endsWith("step"))) continue; // run.step's own frames
+    out.push(`${fn} (${where}:${m[3]})`);
+  }
+  return out.slice(0, 7).join(" < ") || "?";
+}
+
+/** The page calls that can wait, tracked for the watchdog (a locator's actions have their own timeouts). */
+const TRACKED_CALLS = ["evaluate", "evaluateHandle", "waitForFunction", "waitForSelector", "waitForEvent", "waitForLoadState", "waitForURL", "waitForTimeout", "goto", "reload", "screenshot"];
+function describeCall(name, args) {
+  const a = args[0];
+  let text = "";
+  if (typeof a === "function" || typeof a === "string" || typeof a === "number") text = String(a);
+  else if (a && typeof a === "object" && typeof a.path === "string") text = a.path.split(/[\\/]/).pop();
+  text = text.replace(/\s+/g, " ").trim();
+  return `page.${name}(${text.length > 150 ? text.slice(0, 150) + "…" : text})`;
+}
+
+/**
+ * What a page that keeps a call waiting is doing: whether it answers (and draws frames), or — when it does not — where its
+ * script is busy (a DevTools pause interrupts a page stuck in script; none comes when it is blocked outside script).
+ */
+export async function probePage(page) {
+  if (page.isClosed()) return "the page is closed";
+  const raw = Object.getPrototypeOf(page).evaluate; // the untracked call
+  const state = await within(
+    raw.call(page, () => ({
+      visibility: document.visibilityState,
+      screen: window.__cv?.getScreen?.() ?? null,
+      contextLost: document.querySelector("canvas")?.getContext("webgl2")?.isContextLost?.() ?? null,
+    })),
+    4000,
+  ).catch((e) => ({ error: String(e?.message ?? e).split("\n")[0].slice(0, 160) }));
+  if (state?.error) return `the page is gone (${state.error})`;
+  if (state !== TIMED_OUT) {
+    const frame = await within(
+      raw.call(page, () => new Promise((res) => { const t = setTimeout(() => res(false), 4000); requestAnimationFrame(() => { clearTimeout(t); res(true); }); })),
+      6000,
+    ).catch(() => false);
+    return `the page answers ${JSON.stringify(state)} and ${frame === true ? "draws frames" : "draws NO frames (requestAnimationFrame does not fire)"}`;
+  }
+  let s = null;
+  try {
+    s = await within(page.context().newCDPSession(page), 5000);
+    if (s === TIMED_OUT) return "the page does not answer, and DevTools does not attach";
+    const paused = new Promise((res) => s.once("Debugger.paused", res));
+    // (DevTools' debugger only switches on between tasks: a page spinning in one long script never lets it, nor one blocked outside script)
+    if ((await within(s.send("Debugger.enable"), 5000)) === TIMED_OUT) return "the page does not answer: its main thread is stuck (a script that never ends, or blocked in the browser: GPU, native code)";
+    await within(s.send("Debugger.pause"), 5000);
+    const ev = await within(paused, 6000);
+    if (ev === TIMED_OUT) return "the page does not answer and runs no script to pause in (blocked in the browser: GPU, native code)";
+    const frames = ev.callFrames.slice(0, 8).map((f) => `${f.functionName || "<anonymous>"} (${String(f.url).replace(/^https?:\/\/[^/]+/, "").split("?")[0]}:${f.location.lineNumber + 1})`);
+    await within(s.send("Debugger.resume"), 3000).catch(() => {});
+    return `the page does not answer: its script is busy in ${frames.join(" < ")}`;
+  } catch (e) {
+    return `the page does not answer (probe: ${String(e?.message ?? e).split("\n")[0].slice(0, 160)})`;
+  } finally {
+    if (s && s !== TIMED_OUT) s.detach().catch(() => {});
+  }
+}
+
+/** The last line the run printed (the watchdog's report quotes it). */
+let lastLine = "";
+let logWrapped = false;
+function rememberLastLine() {
+  if (logWrapped) return;
+  logWrapped = true;
+  const log = console.log;
+  console.log = function (...a) {
+    const s = a.map((x) => (typeof x === "string" ? x : String(x))).join(" ").trim();
+    if (s && !s.startsWith("[wait]")) lastLine = s;
+    return log.apply(this, a);
+  };
+}
+
 // ───────────────────────────────────── a run: checks, errors, evidence ─────────────────────────────────────
 
 /** Console lines that are expected (the known Clock warning). */
@@ -45,33 +168,75 @@ const ALLOWED_CONSOLE = [
   { name: "ANGLE X3595 shader-compile notice", re: /X3595|THREE\.WebGLProgram: Program Info Log/ },
 ];
 
-export function createRun(name) {
+/**
+ * A run: its checks, the console watch, the evidence. `pageCallMs`: every page.evaluate of the run fails when it has not
+ * come back in this long (× CV_E2E_SLOW) — a run whose page calls are all short asks for it (lots2-walk); the step
+ * watchdog stands behind every run.
+ */
+export function createRun(name, { pageCallMs = 0 } = {}) {
+  rememberLastLine();
   const results = [];
   const errors = [];
   const allowed = {};
   /** Temporary allowances (see run.allow). */
   const extraAllowed = [];
   let currentStep = "setup";
+  /** The page calls not yet back: { tag, page, what, from, t0, scope, warned, overdue }. */
+  const pending = new Set();
+  /** Every tracked page → { tag, scope } (the step it was opened in). */
+  const pages = new Map();
+  /** Each step's time: { title, ms, timedOut? }. */
+  const steps = [];
+  const record = (step, label, ok, detail) => {
+    results.push({ step, name: label, ok: !!ok, detail: detail === undefined ? null : detail });
+    const text = detail === undefined ? "" : "  " + (typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 400);
+    console.log(`${ok ? "PASS" : "FAIL"}  [${step}] ${label}${text}`);
+    return !!ok;
+  };
   const run = {
     name,
     results,
     errors,
     allowed,
+    steps,
+    pageCallMs: pageCallMs > 0 ? pageCallMs * SLOW : 0,
     evidence: join(EVIDENCE, name),
     check(label, ok, detail) {
-      const row = { step: currentStep, name: label, ok: !!ok, detail: detail === undefined ? null : detail };
-      results.push(row);
-      const text = detail === undefined ? "" : "  " + (typeof detail === "string" ? detail : JSON.stringify(detail)).slice(0, 400);
-      console.log(`${ok ? "PASS" : "FAIL"}  [${currentStep}] ${label}${text}`);
-      return !!ok;
+      const scope = stepScope.getStore();
+      if (scope?.abandoned) {
+        // a step its watchdog gave up on, still winding down: not counted (the watchdog's own check stands for it)
+        console.log(`(late)  [${scope.title}] ${ok ? "pass" : "fail"}: ${label} (after the watchdog, not counted)`);
+        return !!ok;
+      }
+      return record(scope?.title ?? currentStep, label, ok, detail);
     },
-    async step(title, fn) {
+    /**
+     * One step: `fn` runs to its end, or fails. Its watchdog (CV_E2E_STEP_MINUTES, default 10 min, or `{ minutes }` for this
+     * step; both × CV_E2E_SLOW): a step still running after it fails with what it still waits on, and the pages it hung on
+     * (and the ones it opened) are closed so the run goes on. A step that throws closes the pages it left a call overdue on.
+     */
+    async step(title, fn, { minutes } = {}) {
       currentStep = title;
       console.log(`\n── ${title}`);
+      const scope = { title, t0: Date.now(), abandoned: false };
+      const limit = STEP_MINUTES > 0 && (minutes ?? STEP_MINUTES) > 0 ? (minutes ?? STEP_MINUTES) * 60000 * SLOW : 0;
+      const work = stepScope.run(scope, async () => fn());
+      let timer;
       try {
-        await fn();
+        const out = limit ? await Promise.race([work, new Promise((res) => (timer = setTimeout(res, limit, TIMED_OUT)))]) : await work;
+        if (out === TIMED_OUT) {
+          scope.abandoned = true;
+          work.catch(() => {}); // it ends once the pages it waits on are closed
+          await stuck(scope, limit);
+        }
       } catch (err) {
-        run.check("step ran to the end", false, String(err && err.stack ? err.stack : err).slice(0, 900));
+        record(title, "step ran to the end", false, String(err && err.stack ? err.stack : err).slice(0, 900));
+        await closePages((page) => [...pending].some((op) => op.page === page && op.overdue));
+      } finally {
+        clearTimeout(timer);
+        const ms = Date.now() - scope.t0;
+        steps.push(scope.abandoned ? { title, ms, timedOut: true } : { title, ms });
+        console.log(`   (step: ${fmtMs(ms)}${limit ? ` of its ${fmtMs(limit)}` : ""})`);
       }
     },
     /**
@@ -83,8 +248,9 @@ export function createRun(name) {
       extraAllowed.push(entry);
       return () => extraAllowed.splice(extraAllowed.indexOf(entry), 1);
     },
-    /** Console + page error watcher for one page. */
+    /** Console + page error watcher for one page; its calls are tracked for the step watchdog too. */
     watch(page, tag) {
+      track(page, tag);
       page.on("pageerror", (e) => errors.push(`[${tag}] pageerror: ${e.message}`));
       page.on("console", (m) => {
         const type = m.type();
@@ -113,12 +279,101 @@ export function createRun(name) {
       else results.push({ step: "end", name: "no unexpected console/page errors", ok: true, detail: { allowedConsole: allowed } });
       console.log(errors.length ? `FAIL  [end] no unexpected console/page errors` : `PASS  [end] no unexpected console/page errors  ${JSON.stringify(allowed)}`);
       for (const e of errors.slice(0, 12)) console.log("   " + e);
-      writeFileSync(join(run.evidence, `assertions-${name}.json`), JSON.stringify({ results, errors, allowedConsole: allowed, ...extra }, null, 2));
+      writeFileSync(join(run.evidence, `assertions-${name}.json`), JSON.stringify({ results, errors, allowedConsole: allowed, steps, ...extra }, null, 2));
+      clearInterval(beat);
       const bad = results.filter((r) => !r.ok).length;
       console.log(`\n${results.length - bad}/${results.length} passed${failed !== bad ? " (console errors counted)" : ""}; unexpected console/page errors: ${errors.length}`);
       return bad === 0 ? 0 : 1;
     },
   };
+
+  /** A page's calls tracked: each one in `pending` from the moment it is made to its end (and limited: pageCallMs). */
+  function track(page, tag) {
+    if (pages.has(page)) return;
+    pages.set(page, { tag, scope: stepScope.getStore() ?? null });
+    page.on("close", () => pages.delete(page));
+    for (const callName of TRACKED_CALLS) {
+      const orig = page[callName];
+      if (typeof orig !== "function") continue;
+      page[callName] = function trackedCall(...args) {
+        const op = { tag, page, what: describeCall(callName, args), from: callSite(), t0: Date.now(), scope: stepScope.getStore() ?? null, warned: 0, overdue: false };
+        pending.add(op);
+        let out;
+        try {
+          out = orig.apply(page, args);
+        } catch (e) {
+          pending.delete(op);
+          throw e;
+        }
+        const done = Promise.resolve(out).finally(() => {
+          pending.delete(op);
+          if (op.scope) op.scope.lastDone = { tag, what: op.what, from: op.from, ms: Date.now() - op.t0, at: Date.now() };
+        });
+        const limit = callName === "evaluate" || callName === "evaluateHandle" ? run.pageCallMs : 0;
+        if (!limit) return done;
+        let t;
+        const over = new Promise((_, reject) => {
+          t = setTimeout(async () => {
+            op.overdue = true;
+            // what the page is doing while it keeps the call (it answers but its promise never ends? no frames? script busy?)
+            const doing = await probePage(page).catch((e) => `probe failed: ${String(e?.message ?? e).slice(0, 120)}`);
+            reject(new Error(`[${tag}] ${op.what} did not come back in ${fmtMs(limit)} (called from ${op.from}); ${doing}`));
+          }, limit);
+        });
+        return Promise.race([done, over]).finally(() => clearTimeout(t));
+      };
+    }
+  }
+
+  /** Close the pages (their contexts) `pick` names: the calls waiting on them end. */
+  async function closePages(pick) {
+    const shut = [...pages].filter(([page, info]) => !page.isClosed() && pick(page, info));
+    if (!shut.length) return;
+    await Promise.all(shut.map(([page]) => within(page.context().close(), 20000).catch(() => {})));
+    console.log(`   (closed ${shut.length} page${shut.length > 1 ? "s" : ""} the step left waiting: ${shut.map(([, i]) => i.tag).join(", ")})`);
+  }
+
+  /** The watchdog's report: the step, what it still waits on (oldest first), what those pages are doing; then they are closed. */
+  async function stuck(scope, limit) {
+    const now = Date.now();
+    const mine = [...pending].filter((op) => op.scope === scope).sort((a, b) => a.t0 - b.t0);
+    const waits = mine.slice(0, 3).map((op) => `[${op.tag}] ${op.what} for ${fmtMs(now - op.t0)}, called from ${op.from}`);
+    const probes = [];
+    for (const page of new Set(mine.map((op) => op.page))) probes.push(`[${pages.get(page)?.tag ?? "?"}] ${await probePage(page)}`);
+    const before = lastLine;
+    const ld = scope.lastDone;
+    const last = ld ? `[${ld.tag}] ${ld.what} (took ${fmtMs(ld.ms)}, ended ${fmtMs(now - ld.at)} before, called from ${ld.from})` : "none";
+    const what = waits[0] ?? `no page call pending: the step's own code (a loop, a sleep, a promise of its own); its last page call: ${last}`;
+    record(scope.title, `step finished within its watchdog (${fmtMs(limit)}): it was still waiting on ${what}`, false, { waitingOn: waits, pages: probes, lastPageCall: last, lastLine: before.slice(0, 400) });
+    console.log(`   watchdog: "${scope.title}" still running after ${fmtMs(limit)}; it waits on:`);
+    for (const w of waits.length ? waits : [what]) console.log(`     ${w}`);
+    for (const p of probes) console.log(`     ${p}`);
+    if (before) console.log(`     last line before: ${before.slice(0, 300)}`);
+    await closePages((page, info) => info.scope === scope || mine.some((op) => op.page === page));
+  }
+
+  /** "[wait]" lines: a page call pending WAIT_LOG_MS and more, with what its page is doing (once, then every 5 min). */
+  let probing = false;
+  const beat = setInterval(async () => {
+    if (probing) return;
+    const now = Date.now();
+    const late = [...pending].filter((op) => now - op.t0 >= WAIT_LOG_MS && now - op.warned >= 5 * 60000).sort((a, b) => a.t0 - b.t0);
+    if (!late.length) return;
+    probing = true;
+    try {
+      const probed = new Set();
+      for (const op of late) {
+        op.warned = now;
+        console.log(`   [wait] [${op.tag}] ${op.what} pending for ${fmtMs(now - op.t0)}, called from ${op.from}`);
+        if (probed.has(op.page)) continue;
+        probed.add(op.page);
+        console.log(`   [wait]   [${op.tag}] ${await probePage(op.page)}`);
+      }
+    } finally {
+      probing = false;
+    }
+  }, 15000);
+  beat.unref();
   return run;
 }
 
