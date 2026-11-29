@@ -61,18 +61,18 @@
     {
       "file": "lotstatue__lot_chapel_nave_crucifix.glb",
       "room": "lot_chapel_nave",
-      "what": "십자고상: real 3D scan (16th-c. carved crucifix), corpus freshly finished limewood, new oak cross",
+      "what": "십자고상: real 3D scan (16th-c. carved crucifix), corpus freshly finished limewood, new oak cross; the scan's lost feet re-carved (2026-11-29: crossed feet, one iron nail, a small oak footrest; docs/designs/village-lots-v2/tools/sacred/crucifix_feet.py)",
       "size_m": [
         1.6,
         2.4,
         0.451
       ],
       "pc": {
-        "tris": 23999,
+        "tris": 25394,
         "gpuMB": 8.0
       },
       "phone": {
-        "tris": 5499,
+        "tris": 6119,
         "gpuMB": 1.0
       },
       "place": "apse wall above the altar, bottom ~2.2 m; back of the cross against the wall"
@@ -168,6 +168,25 @@
       "file": "lotglass__lot_church_nave_glass_church_clear.glb",
       "room": "lot_church_nave",
       "what": "plain near-clear leaded lancet with amber/blue border, no figures",
+      "size_m": [
+        1.0,
+        2.6,
+        0.03
+      ],
+      "pc": {
+        "tris": 597,
+        "gpuMB": 2.93
+      },
+      "phone": {
+        "tris": 597,
+        "gpuMB": 0.73
+      },
+      "light": "docs/designs/village-lots-v2/tools/sacred/light/glass_church_clear_transmit.png"
+    },
+    {
+      "file": "lotglass__lot_chapel_nave_glass_grisaille.glb",
+      "room": "lot_chapel_nave",
+      "what": "the church_clear grisaille with the photographed saddle bars of the source panel retouched out (a lead came at each panel join): the 성당's own iron bars stand in front of it at other heights (2026-11-29)",
       "size_m": [
         1.0,
         2.6,
