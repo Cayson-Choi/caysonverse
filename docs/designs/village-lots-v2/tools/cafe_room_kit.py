@@ -753,7 +753,9 @@ def seating(kit, spec):
             kit.place("chair", chair, s["x"], 0.0, s["z"], yaw[s["faces"]])
         elif "stool" in s["id"]:
             kit.place("stool", stool, s["x"], 0.0, s["z"], yaw[s["faces"]])
-    # on the tables: cups of coffee, a croissant on a plate, a little vase
+    # on the tables: only a little vase (owner 2026-11-29: "카페에 사람이 없는데 음식이 테이블 위에 왜 있는거야" — the cups of
+    # coffee and the croissant / tart plates read as leftovers on tables nobody sits at; a tidy café sets out flowers only). The rng
+    # draws of the old cups / plates stay so each table keeps its vase colour.
     rg = G.rng(9)
     for s in spec["solids"]:
         if not (s["name"].startswith("table_") or s["name"].startswith("uptable_")):
@@ -762,10 +764,9 @@ def seating(kit, spec):
         cx, cz = (r["x0"] + r["x1"]) / 2, (r["z0"] + r["z1"]) / 2
         if PHONE and rg.random() < 0.4:
             continue
-        C.cup(kit.G, cx + 0.12, 0.755, cz - 0.08, yaw=rg.random() * 6)
+        rg.random()
         if rg.random() < 0.6:
-            yp = C.plate(kit.G, cx - 0.1, 0.755, cz + 0.07, 0.08)
-            C.croissant(kit.G, cx - 0.1, yp, cz + 0.07, yaw=rg.random() * 3) if rg.random() < 0.5 else C.tart(kit.G, cx - 0.1, yp, cz + 0.07, 0.05, rg.choice(["tart_fruit", "cake_lemon"]))
+            rg.random() < 0.5 or rg.choice(["tart_fruit", "cake_lemon"])
         if not PHONE:
             vase(kit.G, cx, 0.755, cz, rg.choice([(0.95, 0.55, 0.6), (0.98, 0.85, 0.4), (0.9, 0.9, 0.95)]))
 
@@ -866,8 +867,7 @@ def upstairs(kit, spec):
     Gd.cbox(r["x0"], r["x1"], 0.42, 0.48, r["z0"], r["z1"], C.OAK_DK, c=0.01)
     for (x, z) in ((r["x0"] + 0.05, r["z0"] + 0.05), (r["x1"] - 0.05, r["z0"] + 0.05), (r["x0"] + 0.05, r["z1"] - 0.05), (r["x1"] - 0.05, r["z1"] - 0.05)):
         Gd.lathe([(0.02, 0.0), (0.025, 0.2), (0.02, 0.42)], C.seg(8, 5), C.OAK_DK, x, z, 0.0)
-    C.cup(Gd, (r["x0"] + r["x1"]) / 2 - 0.1, 0.48, (r["z0"] + r["z1"]) / 2)
-    C.cup(Gd, (r["x0"] + r["x1"]) / 2 + 0.1, 0.48, (r["z0"] + r["z1"]) / 2, tint=(0.36, 0.55, 0.62))
+    # (2026-11-29: the two cups of coffee on the low table went: leftovers on a table nobody sits at)
     sideboard(kit, sol["sideboard"])
     bookcase(kit, sol["bookcase"])
     for name, kind, h in (("plant_up_1", "fig", 1.9), ("plant_up_2", "palm", 1.9), ("plant_up_3", "fig", 2.1)):
@@ -913,9 +913,7 @@ def salon_dress(kit, sol, W, X, Z, H):
     C.planar(D, n0, "marble_round", cx, cz, 0.37)
     if not PHONE:
         centre_bouquet(Gd, cx, 0.775, cz)
-    yp = C.plate(Gd, cx + 0.22, 0.775, cz + 0.14, 0.08)
-    for i, col in enumerate(((0.96, 0.72, 0.78), (0.78, 0.89, 0.69), (0.96, 0.87, 0.54))):
-        C.macaron(Gd, cx + 0.19 + 0.03 * i, yp + 0.008, cz + 0.14 + 0.015 * (i % 2), col)
+    # (2026-11-29: the plate of macarons went: food left on a table nobody sits at; the bouquet and the books stay)
     # two clothbound books, one on the other (2026-11-28: was a 20 x 15 cm dark slab that read as a laptop): cloth boards, a cream
     # page block, a round spine
     PF.closed_book(Gd, cx - 0.2, 0.775, cz - 0.145, 0.15, 0.21, 0.032, S("LM_cafe_fabric", G.hexc("2F4E66")), S("LM_cafe_paint", G.hexc("F4EBD6")), yaw=0.35)
@@ -955,7 +953,7 @@ def salon_dress(kit, sol, W, X, Z, H):
         t = 0.035 + 0.01 * k
         Gd.cbox(0.06 + 0.01 * k, 0.3 - 0.02 * k, yb, yb + t, cz + 0.06, cz + 0.3 - 0.015 * k, S("LM_cafe_fabric", G.hexc(col)), c=0.003)
         yb += t
-    C.cup(Gd, 0.22, 0.84, cz + 0.42, tint=(0.36, 0.55, 0.62), coffee=False)
+    # (2026-11-29: the lone cup by the books went: a leftover; the lamp and the books stay)
     C.framed(D, W["left"], Z - cz, 1.95, 0.56, 0.74, "print_street")
     # the brass reading lamp by the wing chairs: a weighted foot, a slim column, a pleated shade at reading height
     r = sol["floorlamp_up"]

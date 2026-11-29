@@ -489,7 +489,7 @@ def _ph(pc, phone):
 
 
 def side_table(m, glow, lights, cx, cz):
-    """A round oak side table on a turned pedestal with a brass table lamp (pleated shade), a book and a teacup. (2026-11-28: the
+    """A round oak side table on a turned pedestal with a brass table lamp (pleated shade) and a book. (2026-11-28: the
     phone's top, foot, lamp and shade at 20 sides — 10 read as an octagon by the armchairs; the PC keeps its count: its budget)"""
     m.lathe([(0.26, 0.0), (0.26, 0.03), (0.24, 0.035), (0.0, 0.035)], _ph(16, 22), OAK_RICH, cx, cz, 0.6)
     m.lathe([(0.2, 0.0), (0.18, 0.04), (0.05, 0.08), (0.04, 0.2), (0.06, 0.3), (0.035, 0.45), (0.05, 0.6)], _ph(18, 18), OAK, cx, cz, 0.0)
@@ -498,13 +498,9 @@ def side_table(m, glow, lights, cx, cz):
     m.lathe([(0.17, 0.0), (0.11, 0.2), (0.0, 0.205)], _ph(16, 22), S("LM_library_fabric", G.hexc("F2DFB8")), lx, lz, 0.88)
     glow.lathe([(0.0, 0.0), (0.14, 0.02), (0.1, 0.17), (0.0, 0.18)], 16, P.GLASS.t(P.LAMP), lx, lz, 0.885)
     lights.append(("point", lx, 0.98, lz, (1.0, 0.8, 0.55), 35.0))
-    # a clothbound book (2026-11-28: was a plain dark-red box) and a teacup with its handle on a saucer
+    # a clothbound book (2026-11-28: was a plain dark-red box). (2026-11-29: the teacup on its saucer went: a drink left on a table
+    # nobody sits at)
     PF.closed_book(m, cx + 0.11, 0.635, cz + 0.05, 0.18, 0.13, 0.028, S("LM_library_paint", G.hexc("6E1E1E")), PAPER, yaw=0.2)
-    m.lathe([(0.0, 0.0), (0.045, 0.0), (0.05, 0.003), (0.068, 0.008), (0.07, 0.011), (0.05, 0.007), (0.0, 0.007)], _ph(16, 14), PAPER, cx + 0.12, cz + 0.2, 0.635)
-    m.lathe([(0.0, 0.0), (0.018, 0.0), (0.02, 0.004), (0.036, 0.022), (0.043, 0.045), (0.045, 0.052), (0.041, 0.052), (0.038, 0.042), (0.0, 0.04)], _ph(16, 14), PAPER, cx + 0.12, cz + 0.2, 0.642)
-    m.lathe([(0.0, 0.0), (0.037, 0.0)], _ph(16, 14), S("LM_library_paint", G.hexc("8A5A2E")), cx + 0.12, cz + 0.2, 0.683)
-    m.tube([(cx + 0.12 + 0.042, 0.642 + 0.04, cz + 0.2), (cx + 0.12 + 0.062, 0.642 + 0.034, cz + 0.2), (cx + 0.12 + 0.062, 0.642 + 0.018, cz + 0.2),
-            (cx + 0.12 + 0.04, 0.642 + 0.013, cz + 0.2)], 0.004, 6, PAPER)
 
 
 def globe(m, cx, cz):

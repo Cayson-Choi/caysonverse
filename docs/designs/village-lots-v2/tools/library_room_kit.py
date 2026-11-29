@@ -523,7 +523,7 @@ def ladder(kit, sol):
 
 def armchairs(kit, sol):
     """Two wingback armchairs by the fire (solids armchair_w / armchair_e, slot armchair_nook), velvet, buttoned backs, turned
-    feet, a cushion and a throw; a little round side table with a cup and a book next to the west one."""
+    feet, a cushion and a throw; a little round side table with a lamp and a book next to the west one."""
     Gd, D = kit.G, kit.D
     for name, s, yaw in (("armchair_w", VELVET_G, math.pi / 2), ("armchair_e", VELVET_R, -math.pi / 2)):
         r = sol[name]["rect"]
