@@ -147,6 +147,16 @@ describe("the old (A7) houses cut out of village.glb's clone", () => {
     expect(porch.minTop).toBeLessThan(0.03);
   });
 
+  it("the old side beds that ran from the old body's back corner to the old porch's front go whole (houses 7 and 9: no stone trough left)", () => {
+    const feet = oldHouseFootprints();
+    // village.glb's house 7 west side bed (quads x 25.4 / 25.97, z -60.16..-51.8, 0.4 high) and house 9's mirror of it
+    for (const x of [25.4, 25.97, -25.4, -25.97]) {
+      const tri: Array<[number, number, number]> = [[x, 0, -60.16], [x, 0.4, -51.8], [x, 0.4, -60.16]];
+      const whole = feet.some((f) => 0.4 > f.minTop && tri.every(([px, py, pz]) => f.inside(px, py, pz)));
+      expect(whole, `x ${x}`).toBe(true);
+    }
+  });
+
   it("the vegetation plants nothing on the houses' ground: old porches, new footprints, gardens", () => {
     const inside = makeHouseGrounds();
     for (const h of HOUSES) {

@@ -53,6 +53,8 @@ import { TriangleGrid, faceNormal, openEdges, type DrawnGap, type V3 } from "./d
 import { PLAZA_BEDS, SPECIES_COUNT, linearHex, type Bed, type Plant } from "./flowerPlacement";
 import type { FloraResult } from "./floraWork";
 import { a8BushShift, a8TreeShift, housesMode, makeHouseGrounds } from "../houses/housesPrep";
+import { houseSolidBox } from "@caysonverse/shared/village/houseExterior";
+import { VILLAGE_LAYOUT } from "@caysonverse/shared/village/villageLayout";
 import { houseFlowerBoxBeds } from "../houses/houseFlowerBoxes";
 import { keepTriangles, readCards, type AttributeLike, type Card } from "./vegCards";
 import { makeBlossomAtlas } from "./vegAtlas";
@@ -1345,7 +1347,10 @@ export class VillageVegetation {
     // ── the cards: which the replayed trees drew, and the bushes in what is left ──
     const greenMeshes = meshesWithMaterial(root, GREEN);
     const greenCards = greenMeshes.map(cardsOf);
-    const greenRefs = [...village.filter((s) => s.kind === "green"), ...willows, ...young, zelkova].flatMap((s) => s.cards);
+    // (the file's cards stand where the file's trees stand: a tree the A8 houses or a path moved claims its cards by its
+    // place in the file, `villageFile`, not where it grows now)
+    const fileTrees = [...villageFile, ...village.slice(villageFile.length)];
+    const greenRefs = [...fileTrees.filter((s) => s.kind === "green"), ...willows, ...young, zelkova].flatMap((s) => s.cards);
     const claimedGreen = greenCards.map((cards) => claimCards(cards, greenRefs));
     const rest: Array<{ card: Card; mesh: number }> = [];
     greenCards.forEach((cards, mi) => cards.forEach((c) => !claimedGreen[mi]!.has(c) && rest.push({ card: c, mesh: mi })));
@@ -1562,9 +1567,18 @@ export class VillageVegetation {
       });
       // the canopy cards, and the plaza cherries' petal cards (drawn at their planters' soil height, 0.38 m: beyond
       // the planter's rim they would float over the paving)
-      const cherryRefs = [...plaza, ...village.filter((s) => s.kind === "cherry")].flatMap((s) => s.cards).concat(plaza.flatMap((s) => s.petals));
+      // (by the file's places, `villageFile`: house 3's moved cherry, tree_16, left its old canopy's cards standing through the
+      // A8 house's side wall, a pink strip on the plaster — QA 2026-11-28)
+      const cherryRefs = [...plaza, ...fileTrees.filter((s) => s.kind === "cherry")].flatMap((s) => s.cards).concat(plaza.flatMap((s) => s.petals));
+      // ...and whatever cherry card of the file stands in or against an A8 house (its centre within 1 m of the body: the
+      // bodies are deeper than the A7 ones the file was grown round; every card a grown crown replaces is gone already):
+      // six big canopy cards of the old crown beside house 3 stood through its side wall, a pink strip on the plaster
+      // (QA 2026-11-28)
+      const a8Bodies = housesMode() === "new" ? VILLAGE_LAYOUT.sceneryHouses.filter((h) => h.kind === "house").map((h) => houseSolidBox(h)) : [];
+      const inA8House = (c: Card) => a8Bodies.some((b) => c.x > b.minX - 1 && c.x < b.maxX + 1 && c.z > b.minZ - 1 && c.z < b.maxZ + 1);
       for (const mesh of meshesWithMaterial(root, CHERRY_MATERIAL)) {
-        const drop = [...claimCards(cardsOf(mesh), cherryRefs)];
+        const cards = cardsOf(mesh);
+        const drop = [...new Set([...claimCards(cards, cherryRefs), ...cards.filter(inA8House)])];
         if (drop.length) v.hideCards(mesh, drop);
         stats.hiddenCards.cherry += drop.length;
         // the fallen petals on the ground stay

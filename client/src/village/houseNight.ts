@@ -21,7 +21,36 @@ export const houseNightMapUniform: { value: Texture | null } = { value: null };
 
 const patched = new WeakSet<Material>();
 
+/**
+ * A floor whose bake came out too dim (QA 2026-11-28: house 4's upper floor, its ceiling lights barely in the night bake — a murky
+ * green-brown room while every other floor is warm — and a grey half-light by day): its light map's texel is scaled per channel, by
+ * day and by night (cross-faded with the night weight), measured against the neighbours' upper floors (house 3 / 5 floor 2: walls
+ * ~ (134, 116, 92) by day, (103, 87, 62) at night). A texel is never pushed past white by it (a bright lamp spot stays as baked).
+ */
+export const HOUSE_FLOOR_LIGHT_GAIN: Readonly<Record<string, { day: readonly [number, number, number]; night: readonly [number, number, number] }>> = Object.freeze({
+  "4_2": Object.freeze({ day: Object.freeze([1.9, 1.75, 1.5] as const), night: Object.freeze([5.8, 5.0, 4.0] as const) }),
+});
+/** The drawn floor's gain (day xyz, night xyz): 1 everywhere but a floor in HOUSE_FLOOR_LIGHT_GAIN. */
+export const houseLightGainUniform = { value: [1, 1, 1, 1, 1, 1] as number[] };
+let gainOwner = "";
+/**
+ * Set the drawn floor's light-map gain (HouseInterior). Returns the undo, which only acts while
+ * this floor is still the one set (a floor left behind on the stairs unmounts after the next one has set its own).
+ */
+export function setHouseFloorLightGain(n: number, floor: number): () => void {
+  const key = `${n}_${floor}`;
+  const g = HOUSE_FLOOR_LIGHT_GAIN[key];
+  gainOwner = key;
+  houseLightGainUniform.value = g ? [...g.day, ...g.night] : [1, 1, 1, 1, 1, 1];
+  return () => {
+    if (gainOwner !== key) return;
+    gainOwner = "";
+    houseLightGainUniform.value = [1, 1, 1, 1, 1, 1];
+  };
+}
+
 const PARS = /* glsl */ `uniform float uHouseNight;
+uniform float uHouseGain[ 6 ];
 uniform sampler2D uHouseNightMap;
 uniform vec4 uHouseFire;
 varying vec3 vHouseFireW;
@@ -29,7 +58,9 @@ void main() {`;
 const TEXEL_FROM = "vec4 lightMapTexel = texture2D( lightMap, vLightMapUv );";
 // Both maps are always read (no branch around a texture fetch); the night map is a 1 x 1 black placeholder until its file is in and the
 // weight is 0 then.
-const TEXEL_TO = /* glsl */ `vec4 lightMapTexel = vec4( texture2D( lightMap, vLightMapUv ).rgb * ( 1.0 - uHouseNight ) + texture2D( uHouseNightMap, vLightMapUv ).rgb * uHouseNight, 1.0 );`;
+const TEXEL_TO = /* glsl */ `vec4 lightMapTexel = vec4( texture2D( lightMap, vLightMapUv ).rgb * ( 1.0 - uHouseNight ) + texture2D( uHouseNightMap, vLightMapUv ).rgb * uHouseNight, 1.0 );
+	vec3 houseGain = mix( vec3( uHouseGain[ 0 ], uHouseGain[ 1 ], uHouseGain[ 2 ] ), vec3( uHouseGain[ 3 ], uHouseGain[ 4 ], uHouseGain[ 5 ] ), uHouseNight );
+	lightMapTexel.rgb = min( lightMapTexel.rgb * houseGain, max( lightMapTexel.rgb, vec3( 1.0 ) ) );`;
 
 /** Let a light-mapped material blend the night map in (idempotent). */
 /**
@@ -74,6 +105,7 @@ export function patchHouseLightmapMaterial(material: Material): void {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uHouseNight = houseNightUniform;
     shader.uniforms.uHouseNightMap = houseNightMapUniform;
+    shader.uniforms.uHouseGain = houseLightGainUniform;
     shader.uniforms.uHouseFire = houseFireLight;
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vHouseFireW;" + (leather ? "\n" + LEATHER_VERT_PARS : ""))

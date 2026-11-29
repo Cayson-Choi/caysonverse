@@ -63,6 +63,18 @@ describe("loadView: outside (a building's way out, perf/return)", () => {
     expect(loadView({ ...t, area: "village", villageDrawn: true, vegDressed: true, villageFrames: 2 }).done).toBe(false);
     expect(loadView({ ...t, area: "village", villageDrawn: true, vegDressed: true, villageFrames: 6 }).done).toBe(true);
   });
+  it("waits for the lot buildings to stand too (fix/flows-1129: the building you just left never pops in after the screen lifts)", () => {
+    const drawn = { ...t, area: "village" as const, villageDrawn: true, vegDressed: true, villageFrames: 60 };
+    const wait = loadView({ ...drawn, lotsShown: false });
+    expect(wait.done).toBe(false);
+    expect(wait.title).toBe("마을로 나가는 중…");
+    expect(wait.subtitle).toBe("건물을 세우고 있어요");
+    expect(wait.progress).toBeGreaterThan(loadView({ ...drawn, vegDressed: false, lotsShown: false }).progress);
+    expect(loadView({ ...drawn, lotsShown: true }).done).toBe(true);
+    expect(loadView(drawn).done).toBe(true); // absent = shown (older callers)
+    // the park's way back is not a building's way out: it never waits for the lots
+    expect(loadView({ ...drawn, target: "village", lotsShown: false }).done).toBe(true);
+  });
   it("the park's way back waits for the drawn village too", () => {
     expect(loadView({ ...base, target: "village", area: "village", villageDrawn: false, vegDressed: true, villageFrames: 60 }).done).toBe(false);
   });

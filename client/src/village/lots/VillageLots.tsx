@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { Mesh, Raycaster, Vector3, type Camera, type Material, type Object3D, type Scene, type Texture, type WebGLRenderer } from "three";
 import { CLOSED_AUTO_DOOR, PUBLIC_AUTO_DOOR, stepAutoDoor, type AutoDoorConfig, type AutoDoorState } from "@caysonverse/shared/village/autoDoor";
@@ -18,7 +18,7 @@ import { cutOldPines, makeTemplePines, pineGroundY } from "./templePines";
 import { installEntranceGardens } from "./entranceGardens";
 import { dressGateLot } from "./gateDress";
 import { dressLotDoors } from "./lotDoors";
-import { setLotsDrawn } from "./lotsStore";
+import { setLotsDrawn, setLotsPending } from "./lotsStore";
 import { doorSwingClearance } from "./lotDoorCheck";
 import { LotRoomShowcase } from "../portal/RoomShowcase";
 import { viewState } from "../../game/viewState";
@@ -198,13 +198,23 @@ export function VillageLots({ pose, tier }: { pose: Pose; tier: VillageTier }) {
   const [nodes, setNodes] = useState<LotNodes | null>(null);
   const store = useRef<LotsCache | null>(null);
 
+  // not on screen yet: the way-out screen waits (lotsStore setLotsPending); a layout effect, so it is set before the village is drawn
+  useLayoutEffect(() => {
+    if (lotsMode() === "off") return;
+    setLotsPending(true);
+    return () => setLotsPending(false);
+  }, [tier, gl]);
   useEffect(() => {
     if (lotsMode() === "off") return;
     const c = lotsFor(tier, gl);
     store.current = c;
     let dead = false;
     void c.ready.then((v) => {
-      if (dead || !v) return;
+      if (dead) return;
+      if (!v) {
+        setLotsPending(false); // a failed load is just not there: nothing to wait for
+        return;
+      }
       if (!c.compiled) {
         c.compiled = true;
         warmLots(gl, v.nodes, camera, scene);
@@ -327,6 +337,8 @@ export function VillageLots({ pose, tier }: { pose: Pose; tier: VillageTier }) {
         }
       }
       const ready = c.bank.farReady() && lmQueue.current.length === 0;
+      // shown since the last frame: a frame has been drawn with the lots (the way-out screen may lift)
+      if (ready && nodes.root.visible) setLotsPending(false);
       if (nodes.root.visible !== ready) nodes.root.visible = ready;
       const sets = new Set<string>();
       for (const [id, lv] of levels.current) if (lv >= 1) for (const s of nodes.lotSets.get(id) ?? []) sets.add(s);
