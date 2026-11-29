@@ -61,19 +61,19 @@
     {
       "file": "lotstatue__lot_chapel_nave_crucifix.glb",
       "room": "lot_chapel_nave",
-      "what": "십자고상: real 3D scan (16th-c. carved crucifix), corpus freshly finished limewood, new oak cross; the scan's lost feet re-carved (2026-11-29: crossed feet, one iron nail, a small oak footrest; docs/designs/village-lots-v2/tools/sacred/crucifix_feet.py)",
+      "what": "십자고상: the original museum scan as it is (16th-c. carved crucifix, its own dark warm wood colour; the feet worn to points as on the original), corpus and cross baked apart (2026-11-29: tools/sacred/crucifix_scan_lod.py)",
       "size_m": [
         1.6,
         2.4,
         0.451
       ],
       "pc": {
-        "tris": 25394,
-        "gpuMB": 8.0
+        "tris": 15999,
+        "gpuMB": 3.3
       },
       "phone": {
-        "tris": 6119,
-        "gpuMB": 1.0
+        "tris": 5899,
+        "gpuMB": 0.8
       },
       "place": "apse wall above the altar, bottom ~2.2 m; back of the cross against the wall"
     },

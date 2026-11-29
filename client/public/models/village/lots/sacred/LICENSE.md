@@ -11,7 +11,8 @@
 - 나무 십자가, 십자가의 길 판, 장미창 트레이서리, 납 테·철 띠, 탱화 틀, 대리석·금박 표면 굽기: 이 프로젝트에서 직접 제작
 - 본존불(연화대 포함, 2026-11-18 v2): **이 프로젝트에서 직접 만든 원작**(`docs/designs/village-lots-v2/tools/sacred/bv2_*.py`). 바탕 몸·발 메시는 Blender Studio
   "Human Base Meshes" 번들(`GEO-body_male_realistic`, `Foot - Realistic`) — **CC0 1.0** (https://www.blender.org/download/demo-files/). 예전 dluo 스캔(CC BY 4.0)은 더 이상 쓰지 않아요.
-- 십자고상 3D: "Crucified Christ" from St. Jadwiga's hospital, WirtualneMuzeaMalopolski — CC0 (https://zenodo.org/records/21567941)
+- 십자고상 3D: "Crucified Christ" from St. Jadwiga's hospital, WirtualneMuzeaMalopolski — CC0 (https://zenodo.org/records/21567941).
+  Museum of the Biecz Land / Małopolska's Virtual Museums, CC0. 2026-11-29: 원본 스캔 그대로(원래 나무색, 원본의 닳은 발끝)로 다시 구움
 - 대웅전 옆 벽 족자 2점: Cleveland Museum of Art 1918.542 "Tathagata Buddha" (조선, 19세기 후반) — CC0 (https://www.clevelandart.org/art/1918.542)
 - 본존불 광배·두광(불꽃 모양 광배, 연꽃잎 두광): 이 프로젝트에서 직접 모델링 (`docs/designs/village-lots-v2/tools/sacred/build_mandorla.py`, v2 본존불에 맞춰 `MANDORLA_CAP=0`·머리 중심 (0, 0.14, 1.74)로 다시 만듦)
 
