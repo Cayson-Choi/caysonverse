@@ -3,7 +3,8 @@ import { viewState } from "../game/viewState";
 import { useViewStore } from "../stores/viewStore";
 import { metresPerPixel } from "../game/mapMarker";
 import { canZoomIn, canZoomOut, mapScale, maxZoomStep, stepHeight, stepIn, stepOut, zoomLevel } from "../game/overviewZoom";
-import { placeZoomStack, type Rect } from "./mapZoomPlace";
+import { placeZoomStack } from "./mapZoomPlace";
+import { hudRects, usePress } from "./zoomStack";
 import "./mapZoom.css";
 
 /** The map's zoom now, read from viewState (CameraRig keeps the fit and the height). */
@@ -49,41 +50,6 @@ window.__cvMapZoom = () => {
   return { step: Math.round(z.level), level: z.level, minStep: 0, maxStep: z.maxStep, metresPerPx: z.mpp, scaleText: z.scale.text, animating: z.animating };
 };
 window.__cvMapSetZoomStep = (n: number) => goToStep(n, true);
-
-/** The HUD's controls on screen, for the stack to keep clear of (the map's own chips and this stack aside). */
-function hudRects(self: HTMLElement | null): Rect[] {
-  const out: Rect[] = [];
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  for (const e of document.querySelectorAll<HTMLElement>("button, input, textarea, [role=group], .cv-chat-rows, .cv-hud-zone, .cv-hud-people, .cv-compass")) {
-    if ((self && self.contains(e)) || e.closest(".cv-map-place, .cv-map-me, .cv-map-zoom")) continue;
-    const r = e.getBoundingClientRect();
-    if (r.width < 1 || r.height < 1 || (r.width > vw * 0.6 && r.height > vh * 0.6)) continue;
-    const cs = getComputedStyle(e);
-    if (cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) < 0.05) continue;
-    out.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
-  }
-  return out;
-}
-
-/** A press: on the pointer's release (fast on a phone) or a click from the keyboard, never both. */
-function usePress(fn: () => void) {
-  const lastUp = useRef(0);
-  return {
-    onPointerDown: (e: React.PointerEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-    },
-    onPointerUp: (e: React.PointerEvent) => {
-      e.stopPropagation();
-      lastUp.current = performance.now();
-      fn();
-    },
-    onClick: () => {
-      if (performance.now() - lastUp.current > 600) fn();
-    },
-  };
-}
 
 /**
  * The map's zoom buttons (owner 2026-11-29: "왼쪽에 실제 네비처럼 + - 버튼"): on the left edge a + button, the scale ("20 m", the

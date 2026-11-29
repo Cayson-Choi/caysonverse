@@ -84,3 +84,52 @@
     min-width: 52px;
   }
 }
+
+/* The play camera's stack (PlayZoomControls.tsx): the same + / − chips; between them a level bar — a knob on a short track of the
+   zoom steps, at the top (by +) when the camera is closest, at the bottom (by −) when it is farthest. */
+.cv-play-zoom-level {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 58px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: rgba(18, 14, 36, 0.72);
+  border: 1px solid rgba(150, 130, 220, 0.35);
+  pointer-events: none;
+}
+.cv-play-zoom-track {
+  position: relative;
+  display: block;
+  width: 4px;
+  height: 40px;
+  border-radius: 2px;
+  background: rgba(242, 238, 255, 0.35);
+}
+/* a short mark at each step */
+.cv-play-zoom-tick {
+  position: absolute;
+  left: 50%;
+  width: 12px;
+  height: 2px;
+  margin: -1px 0 0 -6px;
+  border-radius: 1px;
+  background: rgba(242, 238, 255, 0.55);
+}
+.cv-play-zoom-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.9), 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+@media (pointer: coarse) {
+  .cv-play-zoom-level {
+    width: 52px;
+  }
+}
