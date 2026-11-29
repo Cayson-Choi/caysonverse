@@ -25,9 +25,11 @@ import {
 import {
   overviewFar,
   overviewFitHeight,
+  overviewMinHeight,
   clampOverviewHeight,
   clampOverviewCenter,
   overviewPanDelta,
+  zoomAboutPoint,
   OV_FOCUS_HEIGHT,
 } from "./overview";
 import { glideHeight, ovGesture, pinchHeight, wheelHeight } from "./overviewZoom";
@@ -824,7 +826,17 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
           if (viewState.mode === "ov") {
             // the map follows the fingers (fingers together → higher); the + / − glide gives way to it
             viewState.ovZoomGoal = null;
-            viewState.ovHeight = clampOverviewHeight(pinchHeight(viewState.ovHeight, pinchPrev, curr), fitHeight.current);
+            const h1 = clampOverviewHeight(pinchHeight(viewState.ovHeight, pinchPrev, curr), fitHeight.current, viewState.ovMin);
+            // about the point between the fingers (the ground there stays between them)
+            let mx = 0;
+            let my = 0;
+            let n = 0;
+            for (const q of pointers.values()) {
+              if (n++ >= 2) break;
+              mx += q.x / 2;
+              my += q.y / 2;
+            }
+            zoomOverviewAbout(h1, mx, my);
             ovGesture.pinchAt = performance.now();
           } else if (viewState.skyLook && viewState.mode === "fp") {
             zoomSkyBy(Math.exp((pinchPrev - curr) * 0.006)); // fingers apart (curr > prev) = lens in
@@ -996,13 +1008,24 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
       // The end of a drag (tilt) or a pinch (zoom): keep what the player chose (stored only if it changed).
       rememberOrbit(orbit);
     };
+    /** The map zoomed to height `h1` about the viewport point (clientX, clientY): the centre moves so that point stays put. */
+    const zoomOverviewAbout = (h1: number, clientX: number, clientY: number) => {
+      const r = el.getBoundingClientRect();
+      const fovRad = ((baseFov.current || BASE_FOV) * Math.PI) / 180;
+      const c = zoomAboutPoint(viewState.ovCenterX, viewState.ovCenterZ, viewState.ovHeight, h1, clientX - r.left, clientY - r.top, r.width, r.height, fovRad);
+      const k = clampOverviewCenter(c.x, c.z, activeBounds());
+      viewState.ovCenterX = k.x;
+      viewState.ovCenterZ = k.z;
+      viewState.ovHeight = h1;
+    };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       // Overview: the wheel zooms the top-down HEIGHT (clamped [15 m, the whole-map fit]), the same share per notch at any
       // height; the + / − glide gives way to it.
       if (viewState.mode === "ov") {
         viewState.ovZoomGoal = null;
-        viewState.ovHeight = clampOverviewHeight(wheelHeight(viewState.ovHeight, e.deltaY), fitHeight.current);
+        // about the cursor (the ground under it stays under it)
+        zoomOverviewAbout(clampOverviewHeight(wheelHeight(viewState.ovHeight, e.deltaY), fitHeight.current, viewState.ovMin), e.clientX, e.clientY);
         return;
       }
       // The star finder's sky view: the wheel narrows / widens the lens (never leaves first person).
@@ -1187,6 +1210,8 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
       (baseFov.current * Math.PI) / 180,
       aspect,
     );
+    // the closest zoom for this viewport (its shorter side spans OV_MIN_SPAN_M): the buttons' last step, the wheel's and a pinch's floor
+    viewState.ovMin = overviewMinHeight((baseFov.current * Math.PI) / 180, aspect, fitHeight.current);
 
     // On the EDGE into overview, frame the whole map: centre it and seed the fit
     // height. Re-entering re-centres (a fresh overview each time — YAGNI-simple).
@@ -1206,14 +1231,14 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
       const c = clampOverviewCenter(viewState.ovFocus.x, viewState.ovFocus.z, mapBounds);
       viewState.ovCenterX = c.x;
       viewState.ovCenterZ = c.z;
-      viewState.ovHeight = clampOverviewHeight(fitHeight.current * OV_FOCUS_HEIGHT, fitHeight.current);
+      viewState.ovHeight = clampOverviewHeight(fitHeight.current * OV_FOCUS_HEIGHT, fitHeight.current, viewState.ovMin);
       viewState.ovZoomGoal = null;
       viewState.ovFocus = null;
     }
     viewState.ovFit = fitHeight.current;
     // the map's + / − buttons (MapZoomControls): a short glide to the step they chose
     if (viewState.mode === "ov" && viewState.ovZoomGoal !== null && viewState.ovHeight > 0) {
-      const g = glideHeight(viewState.ovHeight, clampOverviewHeight(viewState.ovZoomGoal, fitHeight.current), delta);
+      const g = glideHeight(viewState.ovHeight, clampOverviewHeight(viewState.ovZoomGoal, fitHeight.current, viewState.ovMin), delta);
       viewState.ovHeight = g.height;
       if (g.done) viewState.ovZoomGoal = null;
     } else if (viewState.mode !== "ov") viewState.ovZoomGoal = null;

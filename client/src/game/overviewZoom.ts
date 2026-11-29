@@ -2,13 +2,13 @@
  * The map's zoom steps (owner 2026-11-29: "실제 네비처럼 + - 버튼"). Pure, no three.js, no state.
  *
  * The map's zoom is its camera height (viewState.ovHeight), from the whole-map fit (step 0: the whole village, what the map opens
- * on) down to OV_MIN_HEIGHT (the last step). The steps are spaced evenly in log height, about OV_STEP_RATIO apart, so each press of
+ * on) down to the viewport's closest zoom (overview.ts overviewMinHeight, the last step). The steps are spaced evenly in log height, about OV_STEP_RATIO apart, so each press of
  * + or − looks like the same zoom. The wheel and a pinch move the height freely between them; `zoomLevel` reads any height back as
  * a fractional step, so the buttons, the scale readout and the labels' level of detail (mapLabelLod.ts) follow every way of zooming.
  */
 
-/** Each step is about this share of the height above it (0.5: a press shows the map about twice as close, like a navigation app). */
-export const OV_STEP_RATIO = 0.5;
+/** Each step is about this share of the height above it (0.6: a press shows the map about 1.7x as close; with the closest zoom a 55 m view, a phone gets 3 steps past the whole map). */
+export const OV_STEP_RATIO = 0.6;
 /** A level this close to a whole step counts as on it (the buttons' limits, the labels' steps): the glide ends a hair short. */
 export const OV_STEP_EPS = 0.02;
 

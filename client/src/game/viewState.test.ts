@@ -75,6 +75,7 @@ describe("viewState — reset", () => {
       ovHeight: 0,
       ovZoomGoal: null,
       ovFit: 0,
+      ovMin: 15,
       ovFocus: null,
       ovPick: null,
       orbitGoal: null,

@@ -4,7 +4,6 @@ import { Vector3 } from "three";
 import { Html } from "@react-three/drei";
 import { exitOverview, viewState } from "../game/viewState";
 import { OV_VIS_BLEND } from "../game/viewMode";
-import { OV_MIN_HEIGHT } from "../game/overview";
 import { PINCH_TAP_GUARD_MS, ovGesture, zoomLevel } from "../game/overviewZoom";
 import { markerRingPx, markerScreenRadiusPx } from "../game/mapMarker";
 import { useViewStore } from "../stores/viewStore";
@@ -12,7 +11,7 @@ import type { Pose, SeatState } from "../game/types";
 import { MAP_PLACES } from "./villagePlaces";
 import { cancelMapWalk, startMapWalk } from "./mapWalk";
 import { byLabelPriority, labelShown } from "./mapLabelLod";
-import { CHIP_GAP_COARSE, CHIP_GAP_FINE, chipSpot, clashes, mapPlaceKey, mapPlaceZRange, type Box } from "./mapPlaceStack";
+import { CHIP_GAP_COARSE, CHIP_GAP_FINE, chipSpot, clashes, mapPlaceKey, mapPlaceZRange, meTagSpot, type Box } from "./mapPlaceStack";
 import "./mapPlaces.css";
 
 /**
@@ -41,22 +40,7 @@ function press(fn: () => void) {
  * avatar walks there along the paths (mapWalk.ts). Mounted only while the map is open; drawn once the camera is up (like
  * "내 위치").
  */
-const overlaps = (r: DOMRect, d: DOMRect) => r.left < d.right + 4 && r.right > d.left - 4 && r.top < d.bottom + 2 && r.bottom > d.top - 2;
 
-/**
- * Where "내 위치" (its resting rect `base`) may move so it touches none of `drawn`: the nearest of a few steps up and aside, inside the
- * screen — never more than two rows from its marker (fix/flows-1129: the phone's bigger chips pushed it 136 px up, far from the dot).
- */
-export function meSpot(base: DOMRect, drawn: readonly DOMRect[], vw: number, vh: number): { dx: number; dy: number } | null {
-  if (!drawn.some((d) => overlaps(base, d))) return { dx: 0, dy: 0 };
-  const steps: ReadonlyArray<readonly [number, number]> = [[0, -34], [0, -68], [-84, 0], [84, 0], [-84, -34], [84, -34], [0, 40], [-84, -68], [84, -68], [-84, 40], [84, 40]];
-  for (const [dx, dy] of steps) {
-    const r = { left: base.left + dx, right: base.right + dx, top: base.top + dy, bottom: base.bottom + dy } as DOMRect;
-    if (r.left < 4 || r.right > vw - 4 || r.top < 4 || r.bottom > vh - 4) continue;
-    if (!drawn.some((d) => overlaps(r, d))) return { dx, dy };
-  }
-  return null;
-}
 
 /** The HUD's controls on screen (the chat bar, the buttons, the chat log): the map's chips keep clear of them. */
 function hudBoxes(): DOMRect[] {
@@ -97,7 +81,7 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
     const show = viewState.ovBlend > OV_VIS_BLEND;
     // the level of detail (owner 2026-11-29, mapLabelLod.ts): the whole map shows the main places' names only, the houses and the
     // rest come in as the map is zoomed in; the picked place always keeps its name
-    const level = zoomLevel(viewState.ovHeight, viewState.ovFit, OV_MIN_HEIGHT);
+    const level = zoomLevel(viewState.ovHeight, viewState.ovFit, viewState.ovMin);
     let changed = false;
     tags.current.forEach((t, i) => {
       if (!t) return;
@@ -112,9 +96,8 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
     // a crowded map (a phone sees the whole village from 200 m up): a name that would sit on one already drawn waits until
     // the map is zoomed in — the main places first (mapLabelLod priority), the picked one always
     if (!show || (frame.current++ % 6 !== 0 && !changed)) return;
-    const drawn: DOMRect[] = [];
-    // "내 위치" (QA 2026-11-20: place chips sat over it on a phone) is placed AFTER the chips, so every place keeps its chip: it
-    // steps up / aside to the first spot clear of them (meSpot), and only where there is none does a chip give way to it
+    // "내 위치" (owner review 2026-11-29): its tag touches its marker (above, else below or aside) and is placed FIRST, so it wins over
+    // every place's name — a name that would sit on it moves aside or waits (zoom in to see it)
     const me = document.querySelector<HTMLElement>(".cv-map-me:not(.cv-lake-map-label)");
     const meOn = !!me && me.style.display !== "none";
     if (me) {
@@ -143,6 +126,15 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
       const cy = ((1 - pA.y) / 2) * vh;
       markerBox = { left: cx - r, right: cx + r, top: cy - r, bottom: cy + r };
       taken.push(markerBox);
+      if (me && meBase) {
+        // the tag rests 50 px above the marker's centre (hud.css .cv-map-me); moved to touch the ring instead
+        const w = meBase.width;
+        const h = meBase.height;
+        const at = meTagSpot(cx, cy, r - 2, w, h, hud, vw, vh);
+        me.style.setProperty("--cv-me-dx", (at.x - cx).toFixed(1) + "px");
+        me.style.setProperty("--cv-me-dy", (at.y - cy + 50).toFixed(1) + "px");
+        taken.push({ left: at.x - w / 2, right: at.x + w / 2, top: at.y - h / 2, bottom: at.y + h / 2 });
+      }
     }
     for (const { t } of order) {
       const tag = t.firstElementChild as HTMLElement | null;
@@ -188,23 +180,6 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
       const box = picked ? t.getBoundingClientRect() : r;
       const moved = { left: box.left + spot.dx, right: box.right + spot.dx, top: box.top + spot.dy, bottom: box.bottom + spot.dy } as DOMRect;
       taken.push(moved);
-      drawn.push(moved);
-    }
-    if (me && meBase) {
-      const spot = meSpot(meBase, markerBox ? [...drawn, ...hud, markerBox as DOMRect] : [...drawn, ...hud], vw, vh);
-      if (spot) {
-        me.style.setProperty("--cv-me-dx", spot.dx + "px");
-        me.style.setProperty("--cv-me-dy", spot.dy + "px");
-      } else {
-        // no clear spot (a crowded map): "내 위치" stays on its marker and is the one on top; the chips it would cover give way
-        for (const { t } of order) {
-          const tag = t?.firstElementChild as HTMLElement | null;
-          if (t && tag && t.style.visibility !== "hidden" && !t.classList.contains("is-picked") && overlaps(tag.getBoundingClientRect(), meBase)) {
-            t.style.visibility = "hidden";
-            t.dataset.hidden = "1";
-          }
-        }
-      }
     }
   });
   if (!isOv) return null;

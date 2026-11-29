@@ -24,6 +24,24 @@ export const OV_FIT_MARGIN = 1.05;
 /** Lowest the overview camera may zoom to (m) — close enough to read one corridor. */
 export const OV_MIN_HEIGHT = 15;
 
+/**
+ * The closest the map zooms in (owner review 2026-11-29, "like a car navigation"): the screen's SHORTER side still spans about this
+ * many metres of ground, so a building and what is around it stay in view (15 m showed a strip of pavement).
+ */
+export const OV_MIN_SPAN_M = 55;
+
+/**
+ * The lowest camera height (m) for a viewport: its shorter side spans OV_MIN_SPAN_M (vertical span 2·h·tan(fov/2), horizontal that
+ * times `aspect`), never below OV_MIN_HEIGHT nor above the whole-map fit `fitHeight` (a small map is shown whole).
+ */
+export function overviewMinHeight(fovRad: number, aspect: number, fitHeight: number): number {
+  const t = Math.tan(fovRad / 2);
+  const a = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  const h = t > 0 ? OV_MIN_SPAN_M / (2 * t * Math.min(1, a)) : OV_MIN_HEIGHT;
+  const floor = Math.max(OV_MIN_HEIGHT, h);
+  return fitHeight > 0 ? Math.min(floor, fitHeight) : floor;
+}
+
 /** Highest zoom-out, as a multiple of the whole-map fit height: the whole map (zoom step 0, overviewZoom.ts), what the map opens on. */
 export const OV_MAX_HEIGHT_FACTOR = 1;
 
@@ -76,13 +94,15 @@ export function overviewFar(baseFar: number, ovHeight: number, ovT: number): num
 }
 
 /**
- * Clamp the overview camera height into [OV_MIN_HEIGHT, fitHeight·OV_MAX_HEIGHT_FACTOR].
+ * Clamp the overview camera height into [minHeight, fitHeight·OV_MAX_HEIGHT_FACTOR] (`minHeight`: overviewMinHeight for the
+ * viewport, OV_MIN_HEIGHT when not given).
  * `fitHeight` is the current whole-map fit (aspect-dependent), so the ceiling
  * tracks the viewport and the user can never zoom so far the map is a speck nor
  * so close they lose the overview purpose.
  */
-export function clampOverviewHeight(height: number, fitHeight: number): number {
-  return clamp(height, OV_MIN_HEIGHT, fitHeight * OV_MAX_HEIGHT_FACTOR);
+export function clampOverviewHeight(height: number, fitHeight: number, minHeight = OV_MIN_HEIGHT): number {
+  const ceil = fitHeight * OV_MAX_HEIGHT_FACTOR;
+  return clamp(height, Math.min(minHeight, ceil), ceil);
 }
 
 /**
@@ -109,4 +129,26 @@ export function overviewPanDelta(
 ): { dx: number; dz: number } {
   const worldPerPx = viewportHpx > 0 ? (2 * height * Math.tan(fovRad / 2)) / viewportHpx : 0;
   return { dx: -dxPx * worldPerPx, dz: -dyPx * worldPerPx };
+}
+
+/**
+ * The overview centre after a zoom from height `h0` to `h1` about a screen point (`px`, `py` in the canvas's `vw` x `vh` px): the
+ * ground under that point stays under it, as a map app zooms about the cursor or between the fingers. Screen X → world X, screen Y
+ * down → world Z (the -Z-up top-down basis, like overviewPanDelta). Clamp the result with clampOverviewCenter.
+ */
+export function zoomAboutPoint(
+  cx: number,
+  cz: number,
+  h0: number,
+  h1: number,
+  px: number,
+  py: number,
+  vw: number,
+  vh: number,
+  fovRad: number,
+): { x: number; z: number } {
+  if (!(vh > 0)) return { x: cx, z: cz };
+  const k = (2 * Math.tan(fovRad / 2)) / vh; // metres per px per metre of height
+  const d = (h0 - h1) * k;
+  return { x: cx + (px - vw / 2) * d, z: cz + (py - vh / 2) * d };
 }

@@ -53,3 +53,34 @@ describe("chipSpot: a map chip keeps clear of the other chips and the HUD (fix/f
     expect(t.dy).toBeGreaterThan(0);
   });
 });
+
+describe("the '내 위치' tag touches its marker (owner review 2026-11-29: 80 px away it read as nobody's)", () => {
+  const hit = (a: { left: number; right: number; top: number; bottom: number }, b: typeof a) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  const tagBox = (p: { x: number; y: number }) => ({ left: p.x - 30, right: p.x + 30, top: p.y - 10, bottom: p.y + 10 });
+  const ring = { left: 186, right: 214, top: 386, bottom: 414 }; // r 14 at (200, 400)
+  it("above the ring, just touching it", async () => {
+    const { meTagSpot, ME_TAG_GAP } = await import("./mapPlaceStack");
+    const p = meTagSpot(200, 400, 14, 60, 20, [], 390, 844);
+    expect(p).toEqual({ x: 200, y: 400 - 14 - ME_TAG_GAP - 10 });
+    expect(hit(tagBox(p), ring)).toBe(false);
+  });
+  it("below where the top of the screen or the HUD is in the way, then aside", async () => {
+    const { meTagSpot } = await import("./mapPlaceStack");
+    expect(meTagSpot(200, 30, 14, 60, 20, [], 390, 844).y).toBeGreaterThan(30); // at the top edge
+    const hud = [{ left: 150, right: 250, top: 340, bottom: 385 }];
+    const below = meTagSpot(200, 400, 14, 60, 20, hud, 390, 844);
+    expect(below.y).toBeGreaterThan(400);
+    const aside = meTagSpot(200, 400, 14, 60, 20, [...hud, { left: 150, right: 250, top: 415, bottom: 460 }], 390, 844);
+    expect(aside.y).toBe(400);
+    expect(aside.x).toBeGreaterThan(200);
+    expect(hit(tagBox(aside), ring)).toBe(false);
+  });
+  it("a marker under the zoom buttons: the tag slides out along its row, clear of them", async () => {
+    const { meTagSpot } = await import("./mapPlaceStack");
+    const stack = [{ left: 8, right: 60, top: 342, bottom: 502 }];
+    const p = meTagSpot(40, 440, 14, 66, 24, stack, 390, 844);
+    expect(p.y).toBe(440);
+    expect(p.x - 33).toBeGreaterThanOrEqual(62);
+    expect(p.x - 33).toBeLessThan(110);
+  });
+});

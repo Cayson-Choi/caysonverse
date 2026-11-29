@@ -9,6 +9,9 @@ import {
   clampOverviewHeight,
   clampOverviewCenter,
   overviewPanDelta,
+  overviewMinHeight,
+  zoomAboutPoint,
+  OV_MIN_SPAN_M,
 } from "./overview";
 import { worldDirection } from "./input";
 
@@ -55,7 +58,13 @@ describe("overview — zoom (height) clamp", () => {
     expect(clampOverviewHeight(OV_MIN_HEIGHT - 100, fit)).toBe(OV_MIN_HEIGHT);
   });
 
-  it("clamps to the ceiling (fit × factor — a touch above full-map view)", () => {
+  it("with the viewport's closest zoom: never below it, and a map smaller than it is shown whole", () => {
+    expect(clampOverviewHeight(20, 191, 52.8)).toBe(52.8);
+    expect(clampOverviewHeight(100, 191, 52.8)).toBe(100);
+    expect(clampOverviewHeight(20, 40, 52.8)).toBe(40); // the floor never passes the ceiling
+  });
+
+  it("clamps to the ceiling (fit × factor: the whole map)", () => {
     const fit = 60;
     const ceil = fit * OV_MAX_HEIGHT_FACTOR;
     expect(clampOverviewHeight(fit * 5, fit)).toBeCloseTo(ceil, 6);
@@ -63,6 +72,45 @@ describe("overview — zoom (height) clamp", () => {
 
   it("passes a mid-range height through untouched", () => {
     expect(clampOverviewHeight(40, 60)).toBe(40);
+  });
+});
+
+describe("overview — the closest zoom (owner review 2026-11-29: a building and its surroundings, like a car navigation)", () => {
+  const span = (h: number, aspect: number) => 2 * h * Math.tan(FOV / 2) * Math.min(1, aspect); // the shorter side's ground span
+  it("the screen's shorter side spans OV_MIN_SPAN_M at the closest zoom, on a PC, a tall phone and a phone on its side", () => {
+    for (const aspect of [1280 / 800, 390 / 844, 844 / 390]) {
+      const h = overviewMinHeight(FOV, aspect, 10000);
+      expect(span(h, aspect)).toBeCloseTo(OV_MIN_SPAN_M, 6);
+    }
+    expect(OV_MIN_SPAN_M).toBeGreaterThanOrEqual(50);
+    expect(OV_MIN_SPAN_M).toBeLessThanOrEqual(60);
+  });
+  it("never below OV_MIN_HEIGHT, never above the whole-map fit", () => {
+    expect(overviewMinHeight(FOV, 1.6, 30)).toBe(30);
+    expect(overviewMinHeight(FOV, 1.6, 10000)).toBeGreaterThanOrEqual(OV_MIN_HEIGHT);
+  });
+});
+
+describe("overview — zoom about a point (the cursor, between the fingers)", () => {
+  const groundAt = (cx: number, cz: number, h: number, px: number, py: number, vw: number, vh: number) => {
+    const mpp = (2 * h * Math.tan(FOV / 2)) / vh;
+    return { x: cx + (px - vw / 2) * mpp, z: cz + (py - vh / 2) * mpp };
+  };
+  it("the ground under the point stays under it", () => {
+    for (const [px, py] of [
+      [100, 200],
+      [1200, 50],
+      [640, 400],
+    ]) {
+      const before = groundAt(5, -3, 150, px, py, 1280, 800);
+      const c = zoomAboutPoint(5, -3, 150, 90, px, py, 1280, 800, FOV);
+      const after = groundAt(c.x, c.z, 90, px, py, 1280, 800);
+      expect(after.x).toBeCloseTo(before.x, 6);
+      expect(after.z).toBeCloseTo(before.z, 6);
+    }
+  });
+  it("about the screen's centre the centre does not move (the + / − buttons)", () => {
+    expect(zoomAboutPoint(5, -3, 150, 90, 640, 400, 1280, 800, FOV)).toEqual({ x: 5, z: -3 });
   });
 });
 

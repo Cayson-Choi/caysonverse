@@ -16,24 +16,26 @@ import {
 } from "./overviewZoom";
 
 describe("the map's zoom steps (owner 2026-11-29: + / − like a navigation app)", () => {
-  it("steps run from the whole-map fit (0) to the lowest height, about OV_STEP_RATIO apart", () => {
-    // a PC (fit ~ 190 m) and a tall phone (fit ~ 640 m), lowest 15 m
-    for (const fit of [190, 640]) {
-      const n = maxZoomStep(fit, 15);
-      expect(stepHeight(0, fit, 15)).toBeCloseTo(fit, 6);
-      expect(stepHeight(n, fit, 15)).toBeCloseTo(15, 6);
-      const ratio = stepHeight(1, fit, 15) / stepHeight(0, fit, 15);
+  it("steps run from the whole-map fit (0) to the closest zoom, about OV_STEP_RATIO apart", () => {
+    // a PC 1280x800 (fit ~ 191 m, closest ~ 53 m) and a tall phone 390x844 (fit ~ 638 m, closest ~ 114 m): 3 steps each
+    for (const [fit, min] of [
+      [191, 52.8],
+      [638, 114],
+    ]) {
+      const n = maxZoomStep(fit, min);
+      expect(n).toBe(3);
+      expect(stepHeight(0, fit, min)).toBeCloseTo(fit, 6);
+      expect(stepHeight(n, fit, min)).toBeCloseTo(min, 6);
+      const ratio = stepHeight(1, fit, min) / stepHeight(0, fit, min);
       expect(Math.abs(ratio - OV_STEP_RATIO)).toBeLessThan(0.12);
-      for (let k = 0; k < n; k++) expect(stepHeight(k + 1, fit, 15)).toBeLessThan(stepHeight(k, fit, 15));
+      for (let k = 0; k < n; k++) expect(stepHeight(k + 1, fit, min)).toBeLessThan(stepHeight(k, fit, min));
     }
-    expect(maxZoomStep(190, 15)).toBe(4);
-    expect(maxZoomStep(640, 15)).toBe(5);
-    expect(maxZoomStep(10, 15)).toBe(1); // a map smaller than the lowest height still has a step to show
+    expect(maxZoomStep(10, 15)).toBe(1); // a map smaller than the closest zoom still has a step to show
     expect(stepHeight(-3, 190, 15)).toBeCloseTo(190, 6); // clamped
     expect(stepHeight(99, 190, 15)).toBeCloseTo(15, 6);
   });
   it("zoomLevel reads any height back as a (fractional) step", () => {
-    for (let k = 0; k <= 4; k++) expect(zoomLevel(stepHeight(k, 190, 15), 190, 15)).toBeCloseTo(k, 6);
+    for (let k = 0; k <= maxZoomStep(190, 15); k++) expect(zoomLevel(stepHeight(k, 190, 15), 190, 15)).toBeCloseTo(k, 6);
     const between = zoomLevel(Math.sqrt(stepHeight(1, 190, 15) * stepHeight(2, 190, 15)), 190, 15);
     expect(between).toBeCloseTo(1.5, 6);
     expect(zoomLevel(0, 190, 15)).toBe(0);
@@ -84,7 +86,7 @@ describe("the scale readout: a round distance like a navigation's, its bar as lo
     expect(mapScale(0.25).px).toBeCloseTo(40, 6);
     expect(mapScale(0.79)).toMatchObject({ metres: 20, text: "20 m" });
     expect(mapScale(0.03)).toMatchObject({ metres: 1, text: "1 m" });
-    expect(mapScale(0.0185)).toMatchObject({ metres: 0.5, text: "50 cm" }); // the closest zoom
+    expect(mapScale(0.0185)).toMatchObject({ metres: 0.5, text: "50 cm" }); // (a closer map than the game allows: still a round scale)
     expect(mapScale(5)).toMatchObject({ metres: 200, text: "200 m" });
     expect(mapScale(30)).toMatchObject({ metres: 1000, text: "1 km" });
     for (const mpp of [0.02, 0.1, 0.33, 0.79, 2, 7]) expect(mapScale(mpp).px).toBeLessThanOrEqual(44);

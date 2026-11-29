@@ -66,3 +66,31 @@ export function chipSpot(base: Box, taken: readonly Box[], vw: number, vh: numbe
   }
   return null;
 }
+
+/**
+ * Where the "내 위치" tag (`w` x `h` px) sits: touching its marker's ring (centre `cx, cy`, radius `r` px) — above it, else below, right
+ * or left — on the screen and clear of the HUD (`hud`). Never on the marker itself. Owner review 2026-11-29: a tag 80 px from its
+ * marker read as nobody's. Under a HUD control it slides out along the marker's row to the nearest clear spot. Returns the tag's
+ * centre. Where every spot is blocked it stays above.
+ */
+export const ME_TAG_GAP = 3;
+export function meTagSpot(cx: number, cy: number, r: number, w: number, h: number, hud: readonly Box[], vw: number, vh: number): { x: number; y: number } {
+  const g = ME_TAG_GAP;
+  const sides: [number, number][] = [
+    [0, -(r + g + h / 2)],
+    [0, r + g + h / 2],
+    [r + g + w / 2, 0],
+    [-(r + g + w / 2), 0],
+  ];
+  // a marker under a HUD control (the map's zoom buttons): the nearest clear spot on its row, just past the control
+  for (let k = 8; k <= 120; k += 8) sides.push([r + g + w / 2 + k, 0], [-(r + g + w / 2 + k), 0]);
+  for (const [ox, oy] of sides) {
+    const x = cx + ox;
+    const y = cy + oy;
+    const b = { left: x - w / 2, right: x + w / 2, top: y - h / 2, bottom: y + h / 2 };
+    if (b.left < 4 || b.right > vw - 4 || b.top < 4 || b.bottom > vh - 4) continue;
+    if (hud.some((d) => clashes(b, d, { x: 2, y: 2 }))) continue;
+    return { x, y };
+  }
+  return { x: cx, y: cy - (r + g + h / 2) };
+}

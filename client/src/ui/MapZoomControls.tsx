@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { viewState } from "../game/viewState";
 import { useViewStore } from "../stores/viewStore";
-import { OV_MIN_HEIGHT } from "../game/overview";
 import { metresPerPixel } from "../game/mapMarker";
 import { canZoomIn, canZoomOut, mapScale, maxZoomStep, stepHeight, stepIn, stepOut, zoomLevel } from "../game/overviewZoom";
 import { placeZoomStack, type Rect } from "./mapZoomPlace";
@@ -12,10 +11,10 @@ function readZoom() {
   const fit = viewState.ovFit;
   const h = viewState.ovHeight;
   const goal = viewState.ovZoomGoal;
-  const maxStep = maxZoomStep(fit, OV_MIN_HEIGHT);
-  const level = zoomLevel(h, fit, OV_MIN_HEIGHT);
+  const maxStep = maxZoomStep(fit, viewState.ovMin);
+  const level = zoomLevel(h, fit, viewState.ovMin);
   // the buttons count from where a glide is going (two quick presses go two steps)
-  const aim = goal !== null ? zoomLevel(goal, fit, OV_MIN_HEIGHT) : level;
+  const aim = goal !== null ? zoomLevel(goal, fit, viewState.ovMin) : level;
   const mpp = metresPerPixel(h, ((viewState.skyFovBase || 55) * Math.PI) / 180, window.innerHeight);
   const scale = mapScale(mpp);
   return { fit, maxStep, level, aim, mpp, scale, animating: goal !== null };
@@ -25,7 +24,7 @@ function readZoom() {
 function goToStep(step: number, instant = false) {
   const fit = viewState.ovFit;
   if (!(fit > 0) || viewState.mode !== "ov") return;
-  const h = stepHeight(step, fit, OV_MIN_HEIGHT);
+  const h = stepHeight(step, fit, viewState.ovMin);
   if (instant) {
     viewState.ovZoomGoal = null;
     viewState.ovHeight = h;
