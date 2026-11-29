@@ -54,7 +54,12 @@ const floorDiscs = (p, x, z, r) =>
     [x, z, r],
   );
 
-/** The own avatar's share of the screen (its box from a column 0.38 m round the player, 0..1.9 m, clipped to the view); 1 when the camera is inside it. */
+/**
+ * The own avatar's share of the screen (its box from a column 0.38 m round the player, 0..1.9 m, clipped to the view); 1 when the
+ * camera is inside it — the column straddling the lens with some of it in view. A lens right over the body with all of the column
+ * out of the view (2026-11-29: the centred view against a wall 0.4 m behind rises so the head slides out below the frame) is 0:
+ * the column is sampled every 0.1 m up and every 22.5° round, so a part of it in view is not missed between samples.
+ */
 const selfCover = (p) =>
   p.page.evaluate(() => {
     const { camera, gl } = window.__cvThree();
@@ -64,17 +69,19 @@ const selfCover = (p) =>
     const xs = [];
     const ys = [];
     let behind = 0;
-    for (const y of [0, 0.6, 1.2, 1.9])
-      for (let a = 0; a < 8; a++) {
-        const v = new V3(at.x + Math.cos(a * 0.785) * 0.38, y, at.z + Math.sin(a * 0.785) * 0.38).project(camera);
+    let inView = 0;
+    for (let k = 0; k <= 19; k++)
+      for (let a = 0; a < 16; a++) {
+        const v = new V3(at.x + Math.cos(a * 0.3927) * 0.38, k * 0.1, at.z + Math.sin(a * 0.3927) * 0.38).project(camera);
         if (v.z > 1 || v.z < -1) {
           behind++;
           continue;
         }
+        if (Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1) inView++;
         xs.push(v.x);
         ys.push(v.y);
       }
-    if (behind > 0 && xs.length > 0) return 1; // the column straddles the camera: it is all round the lens
+    if (behind > 0 && xs.length > 0) return inView > 0 ? 1 : 0; // the column straddles the camera: all round the lens, if in view
     if (xs.length === 0) return 0;
     const cl = (n) => Math.max(-1, Math.min(1, n));
     const w = cl(Math.max(...xs)) - cl(Math.min(...xs));

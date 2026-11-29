@@ -126,4 +126,21 @@ describe("centred view (owner 2026-11-19, every interior)", () => {
       expect(out.center).toBe(1);
     }
   });
+
+  it.each([
+    ["desktop", DESKTOP],
+    ["phone", PHONE],
+  ])(
+    "%s: a wall closer than the spring arm's 0.6 m minimum (라운지 안락의자 0 북쪽, 2026-11-29): the lens stops at the wall's pad, high — never pulled back down toward the head",
+    (_n, aspect) => {
+      // the hall's west wall (x 292.5, pad 0.3): 0.37 m from the body to the pad, the orbit putting the camera west of the body
+      for (const pitch of [0.2, 0.35, 0.6, 1.0])
+        for (const yaw of [-0.9, -1.1, -Math.PI / 2]) {
+          const s = settle(293.17, 1.17, yaw, aspect, pitch);
+          expect(s.x, `yaw ${yaw} pitch ${pitch}`).toBeGreaterThanOrEqual(292.8 - 1e-3);
+          expect(Math.hypot(s.x - 293.17, s.y - (HEAD_HEIGHT + 0.05), s.z - 1.17), `yaw ${yaw} pitch ${pitch}`).toBeGreaterThan(1.4);
+          expect(s.y).toBeLessThanOrEqual(HALL_CAMERA_LIMIT.maxY);
+        }
+    },
+  );
 });

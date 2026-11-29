@@ -254,7 +254,11 @@ export function shoulderPose(
   const cwWanted = centerWeight(armBack);
   const cw = Number.isNaN(centerEase) ? cwWanted : Math.min(1, Math.max(0, centerEase));
   if (cw > 0) {
-    const cb = Math.min(CENTER.maxBack, armBack);
+    // Only the clear part of the arm (2026-11-29, 라운지 안락의자 0 북쪽, the hall's west wall 0.4 m behind): the spring arm never
+    // shortens below SPRING.minDist (0.6 m), so with a wall closer than that its spot stands past the wall's pad. Centred on that
+    // spot, the whole-line check below pulled the lens back toward the head along its slant — losing a third of its lift (1.1 m
+    // from the head, the own body over the view). The back leg's clear length is where the wall really is.
+    const cb = Math.min(CENTER.maxBack, armBack, backT < 1 ? backFull : Infinity);
     // Where the lens must be so the back of the head and the shoulders sit solid in the bottom of the frame: the head's top lands at
     // NDC CENTER.headTopV with the look tilted CENTER.tilt down. Raised further where the wall is close (the head then slides out below).
     const tanVc = Math.tan(((BASE_FOV + SHOULDER.portraitFovAdd * pw) * Math.PI) / 360);
