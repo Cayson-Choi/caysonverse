@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MeshBasicMaterial, Texture } from "three";
-import { hallGardenNightUniform, hallNightMapUniform, hallNightReady, hallNightUniform, hallNightWeight, isSkylight, loadHallNight, skylightColour, disposeHallNight } from "./hallNight";
+import { hallViewNightUniform, hallNightMapUniform, hallNightReady, hallNightUniform, hallNightWeight, isSkylight, loadHallNight, skylightColour, disposeHallNight } from "./hallNight";
 
 describe("hallNight — the hall's light follows the village's clock", () => {
   it("the weight is the village's night weight once the night files are in, and 0 until then (never dark for want of a file)", () => {
@@ -19,7 +19,7 @@ describe("hallNight — the hall's light follows the village's clock", () => {
     expect(skylightColour(0.5)[0]).toBeCloseTo((day[0] + night[0]) / 2, 9);
   });
 
-  it("loads the night map and the night park once, configured like the day map, and frees them", async () => {
+  it("loads the night map and the windows' night views once, configured like the day files, and frees them", async () => {
     const made: Texture[] = [];
     const loader = {
       loadAsync: async () => {
@@ -31,12 +31,14 @@ describe("hallNight — the hall's light follows the village's clock", () => {
     expect(hallNightReady()).toBe(false);
     await loadHallNight("high", loader);
     expect(hallNightReady()).toBe(true);
-    expect(made).toHaveLength(2);
+    expect(made).toHaveLength(3);
     expect(hallNightMapUniform.value!.flipY).toBe(false);
     expect(hallNightMapUniform.value!.channel).toBe(1);
-    expect(hallGardenNightUniform.value!.flipY).toBe(false);
+    // the views are equirectangular images as they are: upright, sRGB
+    expect(hallViewNightUniform.value).toHaveLength(2);
+    expect(hallViewNightUniform.value!.every((t) => t.flipY && t.colorSpace === "srgb")).toBe(true);
     await loadHallNight("high", loader); // again: nothing new
-    expect(made).toHaveLength(2);
+    expect(made).toHaveLength(3);
     hallNightUniform.value = 0.8;
     disposeHallNight();
     expect(hallNightReady()).toBe(false);
@@ -68,7 +70,7 @@ describe("hallNight — the hall's light follows the village's clock", () => {
     release();
     await pending;
     expect(hallNightReady()).toBe(false);
-    expect(made).toHaveLength(2);
+    expect(made).toHaveLength(3);
 
     const plain = { loadAsync: async () => new Texture() as Texture<HTMLImageElement> };
     await loadHallNight("low", plain);
@@ -88,7 +90,7 @@ describe("hallNight — the hall's light follows the village's clock", () => {
       loadAsync: async (url: string) => {
         const t = new Texture();
         made.push({ url, t });
-        if (made.length <= 2) await gate; // the first (high) load hangs until released
+        if (made.length <= 3) await gate; // the first (high) load hangs until released
         return t as Texture<HTMLImageElement>;
       },
     };
@@ -97,7 +99,7 @@ describe("hallNight — the hall's light follows the village's clock", () => {
     release();
     await high;
     await low;
-    const lm = made.filter((m) => !m.url.includes("garden"));
+    const lm = made.filter((m) => !m.url.includes("hall_view"));
     expect(lm).toHaveLength(2);
     expect(hallNightMapUniform.value).toBe(lm[1]!.t); // the low one stays
     expect(lm[1]!.url).not.toBe(lm[0]!.url);
@@ -113,7 +115,7 @@ describe("hallNight — the hall's light follows the village's clock", () => {
       loadAsync: async (url: string) => {
         const t = new Texture();
         made.push({ url, t });
-        if (made.length <= 2) await gate;
+        if (made.length <= 3) await gate;
         return t as Texture<HTMLImageElement>;
       },
     };
@@ -122,7 +124,7 @@ describe("hallNight — the hall's light follows the village's clock", () => {
     const c = loadHallNight("high", loader);
     release();
     await Promise.all([a, b, c]);
-    const lm = made.filter((m) => !m.url.includes("garden"));
+    const lm = made.filter((m) => !m.url.includes("hall_view"));
     expect(hallNightMapUniform.value).toBe(lm[lm.length - 1]!.t);
     expect(lm[lm.length - 1]!.url).toBe(lm[0]!.url); // the high map, not the 1k one
     expect(lm.every((m) => m.url === lm[0]!.url)).toBe(true); // the low map was never even fetched

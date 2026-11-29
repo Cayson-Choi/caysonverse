@@ -43,7 +43,8 @@ vi.mock("@react-three/fiber", () => {
 });
 
 import { MEMORIAL_LIGHTMAP_URL, MEMORIAL_MODEL_URL, MEMORIAL_PROPS_URL, disposeMemorial, prepareMemorial } from "./memorialModelPrep";
-import { MEMORIAL_FILES, clearMemorialCaches, holdMemorialFiles, noteMemorialRequested } from "./memorialRelease";
+import { MEMORIAL_FILES, clearMemorialCaches, holdMemorialFiles, noteHallViewsRead, noteMemorialRequested } from "./memorialRelease";
+import { hallViewReadUrls } from "./hallWindowViews";
 import { SAMPLE_PHOTO_ATLAS } from "./sampleCubbies";
 
 type Disposable = { addEventListener(type: "dispose", listener: () => void): void };
@@ -137,6 +138,32 @@ describe("memorialRelease — the hall's files load on entering and go on leavin
     for (const r of m.parts) expect(m.disposed.has(r)).toBe(true);
   });
 
+  it("the windows' day views (the real village, 2026-11-29) are their own entry, released with the hall once the hall read them", () => {
+    const m = loaded();
+    const views = [new Texture(), new Texture()];
+    const freed = new Set<unknown>();
+    for (const t of views) t.addEventListener("dispose", () => freed.add(t));
+    const VIEWS = h.key(hallViewReadUrls("low"));
+    h.cache.set(VIEWS, { state: "ready", value: views });
+    const release = holdMemorialFiles();
+    noteMemorialRequested();
+    noteHallViewsRead("low");
+    release();
+    vi.advanceTimersByTime(0);
+    expect(h.cleared).toEqual(expect.arrayContaining([MEMORIAL_MODEL_URL, MEMORIAL_PROPS_URL, TEXTURES, VIEWS]));
+    expect(h.cache.size).toBe(0);
+    expect(freed.size).toBe(2);
+    for (const r of m.parts) expect(m.disposed.has(r)).toBe(true);
+    // the next visit that does not read them (the porch's showcase) does not touch them
+    h.cleared.length = 0;
+    loaded();
+    const again = holdMemorialFiles();
+    noteMemorialRequested();
+    again();
+    vi.advanceTimersByTime(0);
+    expect(h.cleared).not.toContain(VIEWS);
+  });
+
   it("leaving before anything was requested reads nothing; clearing is safe to repeat", () => {
     const release = holdMemorialFiles();
     release();
@@ -170,6 +197,12 @@ describe("prepareMemorial — the hall dressed for the game", () => {
     expect(lm.flipY).toBe(false);
     expect(lamp.lightMap).toBeNull();
     expect(nodes.root.getObjectByName("col__bench")!.visible).toBe(false);
+    // the old painted park behind the west window is not drawn (the window shows the real village, hallWindowViews.ts)
+    const garden = new MeshBasicMaterial({ name: "M_garden" });
+    const g = new Group();
+    g.add(new Mesh(new BoxGeometry(1, 1, 1), garden));
+    prepareMemorial(g, lm);
+    expect(garden.visible).toBe(false);
     let freed = 0;
     nodes.root.traverse((o) => {
       if ((o as InstancedMesh).isInstancedMesh) (o as InstancedMesh).addEventListener("dispose", () => (freed += 1));

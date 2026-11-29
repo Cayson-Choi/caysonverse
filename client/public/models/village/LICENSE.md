@@ -54,7 +54,7 @@ Poly Haven CC0 1.0 자산만 썼습니다.
 버스 아래 도로에 까는 접지 그림자(`M_bus_ground`의 그림)도 같은 스크립트가 이 버스 모델 자체로 Blender에서 구운 앰비언트
 오클루전입니다(2026-11-11 2차, 외부 자산 없음).
 
-## 추모관 실내 다시 짓기 (`memorial.glb`, `memorial_lm.webp`, `memorial_lm_1k.webp`, `memorial_lm_night.webp`, `memorial_lm_night_1k.webp`, `memorial_garden_night.webp`) — 2026-11-13
+## 추모관 실내 다시 짓기 (`memorial.glb`, `memorial_lm.webp`, `memorial_lm_1k.webp`, `memorial_lm_night.webp`, `memorial_lm_night_1k.webp`) — 2026-11-13
 
 `memorial.glb`는 옛 방을 늘이지 않고 설계안(15 × 12 m, 천장 4.5 m)대로 Blender와 스크립트로 처음부터 다시 만들었습니다
 (`art/village/tools/build_memorial.py`, `make_memorial_textures.py`, `bake_memorial.py`, `post_memorial.py`, 저장소에는 올리지 않음).
@@ -66,9 +66,15 @@ Poly Haven CC0 1.0 자산만 썼습니다.
 | Noto Sans KR (`NotoSansKR-VF.ttf`) | Copyright The Noto Project Authors (https://github.com/notofonts/noto-cjk) | SIL Open Font License 1.1 | 실내 표지 글씨(구역 명패, "기억의 자리", 브랜드 벽, 안내도, 키오스크 화면, 우체통, 티 코너, 헌화 꽃)를 구운 `T_m_signs` 텍스처와 외벽 명판의 입체 글자 `memorial_facade_letters`. |
 | white_plaster_02 (Poly Haven) | https://polyhaven.com/a/white_plaster_02 | CC0 1.0 | 흰 벽·천장 결 (위 표와 같음) |
 | kloppenheim_06_puresky (HDRI 2k) | https://polyhaven.com/a/kloppenheim_06_puresky | CC0 1.0 | 낮 굽기의 하늘빛, 창밖 정원 그림의 하늘 |
-| leafy_grass, precast_stone_paving, island_tree_01(잎), japanese_zelkova_bark, sakura_bark (Poly Haven) | 위 표들 | CC0 1.0 | 창밖 정원 그림(낮 `T_m_garden`, 밤 `memorial_garden_night.webp`은 같은 그림을 어둡게 고쳐 별·달·정원등을 그린 것) |
+| leafy_grass, precast_stone_paving, island_tree_01(잎), japanese_zelkova_bark, sakura_bark (Poly Haven) | 위 표들 | CC0 1.0 | 옛 창밖 정원 그림(`T_m_garden`, 모델에 남아 있으나 2026-11-29부터 그리지 않음) |
 
 바닥 마루, 참나무, 래커, 패브릭, 작은 부품 색, 거실 액자 그림(강아지 수채화 느낌)은 스크립트가 직접 그렸습니다(절차적). 실사 견본 사진은 다음 단계(견본 칸)에서 출처와 함께 이 문서에 적습니다.
+
+### 추모관 창밖 풍경 (`hall_view_west_*.webp`, `hall_view_door_*.webp`) — 2026-11-29
+
+추모관 서쪽 큰 창과 남쪽 유리문 밖으로 보이는 풍경은 이 게임의 마을 자체를 그 자리(마을의 추모관 서쪽 벽 바로 밖, 정면 현관 입구)에서
+큐브 카메라로 찍은 반구 파노라마입니다(`e2e/hall-window-pano.mjs`, `scripts/make-hall-views.mjs`; 낮·밤, PC 2048 px·폰 1024 px).
+그 안의 집·나무·하늘·산은 모두 위 표들의 마을 자산이고 새 외부 자산은 없습니다.
 
 ## 런타임 식생 텍스처 (`veg/`) — 2026-11-16
 

@@ -8,6 +8,7 @@ import { SAMPLE_PHOTO_ATLAS } from "./sampleCubbies";
 import { MEMORIAL_LIGHTMAP_URLS, MEMORIAL_MODEL_URL, MEMORIAL_PROPS_URL, disposeLoadedScene } from "./memorialModelPrep";
 import { disposeHallNight } from "./hallNight";
 import { freeTexture } from "./villageModelPrep";
+import { hallViewReadUrls } from "./hallWindowViews";
 
 /**
  * Releasing the memorial hall's files when the player leaves the hall (케이슨 마을 Task 9), in the counselling room's
@@ -45,6 +46,24 @@ export function setMemorialTier(t: "high" | "low"): void {
 
 const texturesOf = (t: "high" | "low"): string[] => [MEMORIAL_LIGHTMAP_URLS[t], SAMPLE_PHOTO_ATLAS.url];
 
+/**
+ * Every tier whose window views (the real village's day panoramas, hallWindowViews.ts) were read this visit: their own cache entry,
+ * read by the hall only (the porch's showcase does not draw them), so released only when the hall read them.
+ */
+const viewTiers = new Set<"high" | "low">();
+
+/** MemorialHall reads the windows' day views of `t` (one list: one cache entry). */
+export function noteHallViewsRead(t: "high" | "low"): void {
+  viewTiers.add(t);
+}
+
+const viewEntry = (t: "high" | "low"): CachedFile => ({
+  id: hallViewReadUrls(t).join("|"),
+  read: () => readCache(TextureLoader, hallViewReadUrls(t)),
+  clear: () => readCache.clear(TextureLoader, hallViewReadUrls(t)),
+  free: (ts) => (ts as Texture[]).forEach(freeTexture),
+});
+
 /** Every cached file of the hall (the textures follow the tier). */
 export const MEMORIAL_FILES = {
   gltf: [MEMORIAL_MODEL_URL, MEMORIAL_PROPS_URL],
@@ -69,9 +88,9 @@ const gltfEntries: readonly CachedFile[] = MEMORIAL_FILES.gltf.map(
   }),
 );
 
-/** The hall's cache entries: the two models and the textures of every tier read (one entry per tier, read as a list). */
+/** The hall's cache entries: the two models, the textures of every tier read (one entry per tier, read as a list), the windows' views read. */
 export function memorialCache(): CachedFile[] {
-  return [...gltfEntries, ...[...new Set([...readTiers, tier])].map(textureEntry)];
+  return [...gltfEntries, ...[...new Set([...readTiers, tier])].map(textureEntry), ...[...viewTiers].map(viewEntry)];
 }
 
 /** The hall is being read (MemorialHall renders): a release must free what it reads, even mid-load. */
@@ -97,6 +116,7 @@ function releaseNow(): void {
   requested = false;
   const files = memorialCache();
   readTiers.clear();
+  viewTiers.clear();
   for (const f of files) releaseCachedFile(f, () => held);
 }
 

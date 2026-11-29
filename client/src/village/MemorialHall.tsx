@@ -26,8 +26,9 @@ import { FLAME_BASE_LIFT, FLAME_CARD, WICK, makeCandleLook, makeWicks } from "./
 import { dressHall, patchSignsAtlas } from "./hallDressing";
 import { addInkLabel } from "../game/inkLabels";
 import { MEMORIAL_LIGHTMAP_URLS, MEMORIAL_MODEL_URL, MEMORIAL_PROPS_URL, disposeMemorial, prepareMemorial } from "./memorialModelPrep";
-import { clearMemorialCaches, holdMemorialFiles, noteMemorialRequested, setMemorialTier } from "./memorialRelease";
-import { disposeHallNight, hallNightReady, hallNightUniform, hallNightWeight, loadHallNight, skylightColour } from "./hallNight";
+import { clearMemorialCaches, holdMemorialFiles, noteHallViewsRead, noteMemorialRequested, setMemorialTier } from "./memorialRelease";
+import { disposeHallNight, hallNightReady, hallNightUniform, hallNightWeight, hallViewNightUniform, loadHallNight, skylightColour } from "./hallNight";
+import { HALL_VIEW_SPECS, configureHallView, hallViewReadUrls, makeHallViewCard, type HallViewUniforms } from "./hallWindowViews";
 import { useNightMapWanted } from "./nightLightmap";
 import { dayNight } from "./dayNightDriver";
 import { setHallDoorLeaves } from "./hallDoor";
@@ -147,6 +148,9 @@ const tmpGlow = new Matrix4();
 const glowPos = new Vector3();
 const glowScale = new Vector3();
 const glowQuat = new Quaternion();
+/** The windows' views (hallWindowViews.ts): the hall's night weight and the renderer's exposure (written every frame). */
+const VIEW_UNIFORMS: HallViewUniforms = { night: hallNightUniform, exposure: { value: 1 } };
+
 const placePos = new Vector3();
 const UP = new Vector3(0, 1, 0);
 const ONE = new Vector3(1, 1, 1);
@@ -160,12 +164,17 @@ function MemorialHall() {
   const tier = useQualityTier();
   setMemorialTier(tier);
   const lightmapUrl = MEMORIAL_LIGHTMAP_URLS[tier];
+  // The windows show the real village (owner 2026-11-29): its day panoramas, their own cache entry (memorialRelease.ts).
+  const viewUrls = hallViewReadUrls(tier);
+  noteHallViewsRead(tier);
   // Every file downloads at once: the textures' requests start before the models' reads suspend this component.
   useTexture.preload([lightmapUrl, SAMPLE_PHOTO_ATLAS.url]);
+  useTexture.preload(viewUrls);
   useGLTF.preload(MEMORIAL_PROPS_URL, DRACO_PATH);
   const hall = useGLTF(MEMORIAL_MODEL_URL, DRACO_PATH);
   const props = useGLTF(MEMORIAL_PROPS_URL, DRACO_PATH);
   const [lightmap, atlas] = useTexture([lightmapUrl, SAMPLE_PHOTO_ATLAS.url]);
+  const viewDays = useTexture(viewUrls);
   // Night (hallNight.ts): the night light map and park are fetched only when night is near.
   const nightWanted = useNightMapWanted();
 
@@ -240,6 +249,9 @@ function MemorialHall() {
       }
     });
   }, [props]);
+  // A card just outside each opening draws the village's real view there (hallWindowViews.ts).
+  const views = useMemo(() => HALL_VIEW_SPECS.map((spec, i) => makeHallViewCard(spec, configureHallView(viewDays[i]!), VIEW_UNIFORMS)), [viewDays]);
+  useEffect(() => () => views.forEach((v) => v.dispose()), [views]);
   const selectMark = useMemo(() => makeSelectMark(), []);
   useEffect(
     () => () => {
@@ -350,7 +362,11 @@ function MemorialHall() {
   }, [nodes, cubbyProps, candles, dressing, wicks]);
 
   // The candles: what burns now, each at its cubby; the glow faces the camera and breathes a little.
-  useFrame(({ camera, clock }) => {
+  useFrame(({ camera, clock, gl }) => {
+    // the windows' views: the renderer's exposure (their shader undoes the hall's tone curve) and the night views once they are in
+    VIEW_UNIFORMS.exposure.value = gl.toneMappingExposure;
+    const nightViews = hallViewNightUniform.value;
+    for (let k = 0; k < views.length; k++) views[k]!.setNight(nightViews?.[k] ?? null);
     // The open cubby's gold mark (the close-up's weight fades it in and out).
     const focus = cubbyFocusAnchor();
     const fw = cubbyFocusWeight();
@@ -428,6 +444,9 @@ function MemorialHall() {
       <primitive object={wicks.mesh} dispose={null} />
       <primitive object={dressing.group} dispose={null} />
       <primitive object={selectMark} dispose={null} />
+      {views.map((v) => (
+        <primitive key={v.mesh.name} object={v.mesh} dispose={null} />
+      ))}
     </>
   );
 }
