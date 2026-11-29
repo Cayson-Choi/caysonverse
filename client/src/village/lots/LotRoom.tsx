@@ -1124,13 +1124,14 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
     const lamps = roomLamps(room, phone, fireAt);
     // the classroom's pendants and the 대웅전's 연등: faded out of the camera's way; the classroom's night shells shaded round (roomPendants.ts)
     let pendants: LoadedRoom["pendants"] = null;
+    // the opal globes' night shells shaded round (the classroom's, the café's)
+    if (OPAL_GLOW_UNITS.has(unit)) patchOpalGlow(glow);
     const hung = ROOM_PENDANTS[unit];
     if (hung) {
       const fades = pendantFades();
       const origin = (extras as { origin?: { x: number; z: number } }).origin ?? { x: 0, z: 0 };
       const tagged = tagRoomPendants(scene, hung, origin, room.unit.interior.ceiling, ROOM_PENDANT_PARTS[unit] ?? { materials: new Set() });
       for (const o of tagged) for (const m of matsOf(o)) patchPendantFade(m, fades);
-      if (OPAL_GLOW_UNITS.has(unit)) patchOpalGlow(glow);
       const centres = hung.map((p) => {
         const g = lotRoomPoint(room, p.x, p.z);
         return { x: g.x, y: p.y, z: g.z, r: p.r };

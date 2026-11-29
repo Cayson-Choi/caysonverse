@@ -56,8 +56,8 @@ export const ROOM_PENDANT_PARTS: Readonly<Record<string, { materials: ReadonlySe
   lot_temple_hall: { materials: new Set(["lotroom_glow"]), instances: /deung/ },
 };
 
-/** The rooms whose pendants' night shells are opal globes (shaded round; the 연등's glow cores stay as they are). */
-export const OPAL_GLOW_UNITS: ReadonlySet<string> = new Set(["lot_school_class"]);
+/** The rooms whose night shells are opal globes and lamp glass (shaded round: the classroom's pendants, the café's globes and lamps; the 연등's glow cores stay as they are). */
+export const OPAL_GLOW_UNITS: ReadonlySet<string> = new Set(["lot_school_class", "lot_cafe_room", "lot_cafe_upstairs"]);
 
 /** The most pendants a room may carry (the shader's uniform array). */
 export const PENDANT_MAX = 48;
