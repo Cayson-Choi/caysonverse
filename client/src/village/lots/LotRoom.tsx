@@ -44,6 +44,7 @@ import { WINDOW_VIEWS, gardenWindow, windowViewWeights } from "./gardenWindow";
 import { LOT_ROOM_LIGHT } from "../DayNight";
 import { applyLotTextures, drawnTris, lotSurfaceMaterial } from "./lotsPrep";
 import { roomBaked } from "./roomBaked";
+import { LIT_CANDLE_ROOMS, buildLotCandles, type LotCandles } from "./lotCandles";
 import { LotTextureBank, capMips, fetchLotManifest, loadLotOwnMap, manifestPaths, type LotMatSpec } from "./lotTextures";
 
 /**
@@ -682,6 +683,8 @@ export interface LoadedRoom {
   glass: Array<{ m: MeshStandardMaterial; day: number; night: number }>;
   fire: ShaderMaterial | null;
   fireLight: Vector3 | null;
+  /** The room's candles drawn lit (LIT_CANDLE_ROOMS: the hall's flame look in place of the kit's faint cards), or null. */
+  candles: LotCandles | null;
   lamps: RoomLamps;
   /** The baked light's day/night mix (null: the room has no lightmap, or the phone's file). */
   lightmap: { mix: { value: number } } | null;
@@ -1018,6 +1021,11 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
     root.add(scene);
     root.position.set(room.shift.x, 0, room.shift.z);
     root.updateMatrixWorld(true);
+    const candles = fire && LIT_CANDLE_ROOMS.has(unit) ? buildLotCandles(root, fire) : null;
+    if (candles) {
+      root.add(candles.group);
+      draws += 3;
+    }
     // the camera's and the seat framing's solid model: the drawn room (its glass is no wall: the stained glass is in it)
     const b = room.bounds;
     let solidIndex: SolidIndex | null = null;
@@ -1051,6 +1059,7 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
       glass,
       fire,
       fireLight,
+      candles,
       lamps,
       get solid() {
         return solid();
@@ -1067,6 +1076,7 @@ function disposeRoom(r: LoadedRoom): void {
     if (isMesh(o)) o.geometry.dispose();
   });
   for (const m of r.materials) m.dispose();
+  r.candles?.dispose();
   disposeLoadedLots({ textures: r.own });
   r.bank.dispose();
 }
@@ -1338,12 +1348,14 @@ export function LotRoomArea({ area, pose }: { area: string; pose: Pose }) {
   }, [loaded, room, phone]);
 
   const colour = useRef(new Color()).current;
-  useFrame(({ clock }) => {
+  useFrame((state) => {
+    const { clock } = state;
     if (!loaded || !lights) return;
     const o = dayNight.outdoor;
     const day = Math.max(0, Math.min(1, 1 - o.night));
     const t = clock.elapsedTime;
     if (loaded.fire) loaded.fire.uniforms.uTime!.value = t;
+    loaded.candles?.update(t, state.camera);
     // the coloured sun on the floor, the glass's glow and the view behind the windows follow the daylight outside
     for (const m of loaded.lightpools) m.color.setScalar(0.9 * day * day);
     for (const g of loaded.glass) g.m.emissiveIntensity = g.night + (g.day - g.night) * day;
