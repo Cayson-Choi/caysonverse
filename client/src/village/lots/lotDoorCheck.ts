@@ -175,3 +175,112 @@ export function doorSwingClearance(nodes: LotNodes): { checked: number; steps: n
   }
   return { checked, steps: STEPS, hits, perDoor };
 }
+
+/**
+ * Triangle (a, b, c) against the axis-aligned box [min, max] (separating axes: the box's 3, the triangle's normal, the 9 edge crosses).
+ * True when they overlap or touch.
+ */
+export function triBoxOverlap(a: Vector3, b: Vector3, c: Vector3, min: Vector3, max: Vector3): boolean {
+  const ctr = new Vector3().addVectors(min, max).multiplyScalar(0.5);
+  const he = new Vector3().subVectors(max, min).multiplyScalar(0.5);
+  const v = [a.clone().sub(ctr), b.clone().sub(ctr), c.clone().sub(ctr)];
+  const f = [new Vector3().subVectors(v[1]!, v[0]!), new Vector3().subVectors(v[2]!, v[1]!), new Vector3().subVectors(v[0]!, v[2]!)];
+  const sep = (ax: Vector3): boolean => {
+    if (ax.lengthSq() < 1e-14) return false;
+    const p = v.map((x) => x.dot(ax));
+    const r = he.x * Math.abs(ax.x) + he.y * Math.abs(ax.y) + he.z * Math.abs(ax.z);
+    return Math.min(...p) > r || Math.max(...p) < -r;
+  };
+  const units = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)];
+  for (const u of units) for (const e of f) if (sep(new Vector3().crossVectors(u, e))) return false;
+  for (const u of units) if (sep(u)) return false;
+  return !sep(new Vector3().crossVectors(f[0]!, f[1]!));
+}
+
+/** The margins (m) the clearance is reported in: the largest one the leaf keeps all the way round. */
+export const CLEARANCE_STEPS = [0, 0.002, 0.005, 0.01, 0.015, 0.02, 0.03, 0.05] as const;
+
+/**
+ * How far each swing leaf's OAK (the leaf itself: its box in its own hinge frame, the brass knuckles on the hinge axis left out) keeps
+ * off the rest of its building, swept shut → open in 5% steps (owner 2026-11-29 "도서관 문이 열릴 때 벽에 5cm쯤 닿아요"): the box grown
+ * sideways by each margin of CLEARANCE_STEPS (not up or down: the floor and the threshold run under every leaf by design) is tested
+ * against every triangle of the lot within 3 m; `clearance` is the largest margin with no triangle inside at any step (−1: touching).
+ * DEV only; the leaves are put back.
+ */
+export function doorLeafClearance(nodes: LotNodes, only?: string): Array<{ door: string; leaf: string; clearance: number; worstAt: number | null }> {
+  const out: Array<{ door: string; leaf: string; clearance: number; worstAt: number | null }> = [];
+  nodes.root.updateMatrixWorld(true);
+  for (const rig of nodes.doors) {
+    if (only && rig.id !== only) continue;
+    if (rig.leaves.every((l) => !l.swing)) continue;
+    const lot = VILLAGE_LOTS.find((l) => l.id === rig.lot)!;
+    const d = lot.doors.find((x) => x.id === rig.id)!;
+    const c = lotDoorPoint(lot, d).centre;
+    const near = new Box3(new Vector3(c.x - 3, -0.1, c.z - 3), new Vector3(c.x + 3, 4.5, c.z + 3));
+    const leafSet = new Set<Object3D>();
+    for (const l of rig.leaves) l.node.traverse((o) => leafSet.add(o));
+    const env = { tris: [] as Float32Array[], names: [] as string[] };
+    nodes.root.traverse((o) => {
+      const m = o as Mesh;
+      if (!m.isMesh || leafSet.has(o) || o.renderOrder === 3) return;
+      worldTriangles(m, near, env);
+    });
+    for (const leaf of rig.leaves) {
+      if (!leaf.swing) continue;
+      // the leaf's oak box in its pivot's frame (the pivot turns about y only: the box turns with it rigidly)
+      leaf.node.updateMatrixWorld(true);
+      const invPivot = new Matrix4().copy(leaf.node.matrixWorld).invert();
+      const box = new Box3();
+      const v = new Vector3();
+      leaf.node.traverse((o) => {
+        const m = o as Mesh;
+        if (!m.isMesh || !/__oak$/.test(m.name)) return;
+        const pos = m.geometry.getAttribute("position");
+        const toPivot = new Matrix4().multiplyMatrices(invPivot, m.matrixWorld);
+        for (let i = 0; i < pos.count; i++) box.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(toPivot));
+      });
+      if (box.isEmpty()) continue;
+      let best: number = CLEARANCE_STEPS[CLEARANCE_STEPS.length - 1];
+      let failed = false;
+      let worstAt: number | null = null;
+      const a = new Vector3();
+      const b = new Vector3();
+      const cc = new Vector3();
+      for (let k = 0; k <= 20; k++) {
+        const amount = k / 20;
+        setLotDoor({ ...rig, leaves: [leaf] }, amount);
+        leaf.node.updateMatrixWorld(true);
+        const inv = new Matrix4().copy(leaf.node.matrixWorld).invert();
+        // the largest margin still clear at this step
+        let ok = -1;
+        for (let si = 0; si < CLEARANCE_STEPS.length; si++) {
+          const g = CLEARANCE_STEPS[si]!;
+          const min = new Vector3(box.min.x - g, box.min.y + 0.003, box.min.z - g);
+          const max = new Vector3(box.max.x + g, box.max.y - 0.003, box.max.z + g);
+          let hit = false;
+          scan: for (const arr of env.tris)
+            for (let i = 0; i < arr.length; i += 9) {
+              a.set(arr[i]!, arr[i + 1]!, arr[i + 2]!).applyMatrix4(inv);
+              b.set(arr[i + 3]!, arr[i + 4]!, arr[i + 5]!).applyMatrix4(inv);
+              cc.set(arr[i + 6]!, arr[i + 7]!, arr[i + 8]!).applyMatrix4(inv);
+              if (triBoxOverlap(a, b, cc, min, max)) {
+                hit = true;
+                break scan;
+              }
+            }
+          if (hit) break;
+          ok = si;
+        }
+        const m = ok < 0 ? -1 : CLEARANCE_STEPS[ok]!;
+        if (ok < 0) failed = true;
+        if (m < best || (ok < 0 && worstAt === null)) {
+          best = m;
+          worstAt = amount;
+        }
+      }
+      setLotDoor({ ...rig, leaves: [leaf] }, 0);
+      out.push({ door: rig.id, leaf: leaf.node.name, clearance: failed ? -1 : best, worstAt });
+    }
+  }
+  return out;
+}

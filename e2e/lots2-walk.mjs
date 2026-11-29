@@ -471,6 +471,8 @@ if (ONLY.includes("pc")) {
     const dc = await p.page.evaluate(() => window.__cvLotsDoorCheck?.());
     run.check("pc: every swing door sweeps shut → open (20 steps) without touching anything of its building", dc && dc.checked >= 10 && dc.hits.length === 0, { checked: dc?.checked, hits: dc?.hits?.slice(0, 4), perDoor: dc?.perDoor });
     numbers.doorCheck = dc;
+    const lc = await p.page.evaluate(() => window.__cvLotsDoorClearance?.("lot_library_main"));
+    run.check("pc: the library's open leaves keep ≥ 1 cm off the wall all the way (owner 2026-11-29)", Array.isArray(lc) && lc.length === 2 && lc.every((x) => x.clearance >= 0.01), lc);
     if (!process.env.CV_NO_STREET) await streetShots(p, "pc_day");
     if (process.env.CV_NO_TOUR) {
       for (const unit of ROOMS) await roomTrip(p, unit, "pc");

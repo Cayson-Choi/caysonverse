@@ -19,7 +19,7 @@ import { installEntranceGardens } from "./entranceGardens";
 import { dressGateLot } from "./gateDress";
 import { dressLotDoors } from "./lotDoors";
 import { setLotsDrawn, setLotsPending } from "./lotsStore";
-import { doorSwingClearance } from "./lotDoorCheck";
+import { doorLeafClearance, doorSwingClearance } from "./lotDoorCheck";
 import { LotRoomShowcase } from "../portal/RoomShowcase";
 import { viewState } from "../../game/viewState";
 import { LOT_ROOM_PREFETCH_M, prefetchLotRoom } from "./LotRoom";
@@ -33,6 +33,8 @@ declare global {
     __cvLotsForce?: (level: number | null) => void;
     /** DEV: sweep every swing door from shut to open against the rest of its lot (the clearance check). */
     __cvLotsDoorCheck?: () => unknown;
+    /** DEV: how far each swing leaf keeps off its building all the way open (m; -1 touching). */
+    __cvLotsDoorClearance?: (door?: string) => unknown;
   }
 }
 
@@ -281,11 +283,13 @@ export function VillageLots({ pose, tier }: { pose: Pose; tier: VillageTier }) {
       forced.current = level === null ? null : (Math.max(0, Math.min(2, level)) as LotLevel);
     };
     window.__cvLotsDoorCheck = () => doorSwingClearance(nodes);
+    window.__cvLotsDoorClearance = (door) => doorLeafClearance(nodes, door);
     return () => {
       delete window.__cvLots;
       delete window.__cvLotsDoor;
       delete window.__cvLotsForce;
       delete window.__cvLotsDoorCheck;
+      delete window.__cvLotsDoorClearance;
     };
   }, [nodes, tier, device]);
 

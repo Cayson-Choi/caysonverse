@@ -1,5 +1,6 @@
 import { BufferGeometry, Color, Matrix4, Mesh, MeshStandardMaterial, Vector3, type Material, type Object3D } from "three";
 import { GeoBuilder, type V3 } from "../../land/geoBuilder";
+import { VILLAGE_LOTS } from "@caysonverse/shared/village/villageLots";
 import { patchLotLight, type LotNodes } from "./lotsPrep";
 
 /**
@@ -20,11 +21,16 @@ import { patchLotLight, type LotNodes } from "./lotsPrep";
  * The leaves stay live-lit (they never had the shell's baked maps); the counts stay per leaf: oak + metal (+ glass) = the kit's own draws.
  */
 
-/** Which doors are rebuilt, and how. */
+/**
+ * Which doors are rebuilt, and how. `hingeGap` (m): the leaf's hinge stile kept this far off its jamb's face, its hinge axis moved with
+ * it. The library's kit leaves are 7 mm wider each than the 2.2 m opening, hung on an axis 7 mm inside the jamb, so the first ~15% of the
+ * swing ground the hinge stile into the reveal by up to 5 cm from the hinge (owner 2026-11-29 "도서관 문이 열릴 때 벽에 5cm쯤 닿아요").
+ * Hung 12 mm clear, an inward swing about the inner-face corner only draws the leaf away from the jamb: it clears the wall all the way.
+ */
 export const REAL_DOORS = {
-  lot_library_main: { style: "library" },
+  lot_library_main: { style: "library", hingeGap: 0.012 },
   lot_church_main: { style: "church" },
-} as const satisfies Record<string, { style: "library" | "church" }>;
+} as const satisfies Record<string, { style: "library" | "church"; hingeGap?: number }>;
 export type RealDoorStyle = (typeof REAL_DOORS)[keyof typeof REAL_DOORS]["style"];
 
 /** A leaf in "door space": s along the opening (metres), y up, t out of the building (0 = the leaf's mid-plane). */
@@ -296,6 +302,24 @@ function brassMaterial(): MeshStandardMaterial {
   return m;
 }
 
+/**
+ * Move a swing leaf's hinge axis `ds` metres along the opening (world `along`): the rig's pivot moves, its child (the leaf) is put back
+ * where it stood in the world, so only the axis it turns about changes.
+ */
+export function hangOn(pivot: Object3D, inLeaf: Object3D, along: Vector3, ds: number): void {
+  // the pivot's own child that holds the leaf's meshes
+  let leaf = inLeaf;
+  while (leaf.parent && leaf.parent !== pivot) leaf = leaf.parent;
+  if (!pivot.parent || leaf.parent !== pivot || Math.abs(ds) < 1e-6) return;
+  pivot.updateMatrixWorld(true);
+  const leafWorld = leaf.matrixWorld.clone();
+  const at = new Vector3().setFromMatrixPosition(pivot.matrixWorld).addScaledVector(along, ds);
+  pivot.position.copy(pivot.parent.worldToLocal(at));
+  pivot.updateMatrixWorld(true);
+  new Matrix4().copy(pivot.matrixWorld).invert().multiply(leafWorld).decompose(leaf.position, leaf.quaternion, leaf.scale);
+  leaf.updateMatrixWorld(true);
+}
+
 export interface RealDoorStats {
   doors: string[];
   triangles: number;
@@ -313,7 +337,7 @@ export function dressLotDoors(nodes: LotNodes): RealDoorStats {
   let brass: MeshStandardMaterial | null = null;
   const v = new Vector3();
   for (const rig of nodes.doors) {
-    const spec = (REAL_DOORS as Record<string, { style: RealDoorStyle }>)[rig.id];
+    const spec = (REAL_DOORS as Record<string, { style: RealDoorStyle; hingeGap?: number }>)[rig.id];
     if (!spec || rig.leaves.length !== 2) continue;
     const doorNode = nodes.root.getObjectByName(`door__${rig.id}`);
     if (!doorNode) continue;
@@ -387,6 +411,8 @@ export function dressLotDoors(nodes: LotNodes): RealDoorStats {
       yTop = Math.max(yTop, l.max.y);
       yBot = Math.min(yBot, l.min.y);
     }
+    const lotDoor = VILLAGE_LOTS.find((x) => x.id === rig.lot)?.doors.find((x) => x.id === rig.id);
+    const openingHalf = lotDoor ? lotDoor.width / 2 : null;
     for (const l of leaves) {
       // the leaf's own span along the opening (its oak's), hung on the end away from the opening's centre
       const a = sOf(l.min);
@@ -394,9 +420,16 @@ export function dressLotDoors(nodes: LotNodes): RealDoorStats {
       const s0 = Math.min(a, b);
       const s1 = Math.max(a, b);
       const L: LeafSpec = { s0: s0 + 0.002, s1: s1 - 0.002, hinge: Math.abs(s0) > Math.abs(s1) ? "s0" : "s1", y0: yBot, y1: yTop - 0.02, ht };
+      const leafGroup = l.meshes[0]!.parent!;
+      if (spec.hingeGap !== undefined && openingHalf !== null) {
+        // the hinge stile off the jamb by hingeGap, the hinge axis (the rig's pivot) moved onto its new edge, the leaf left where it was
+        const hingeS = L.hinge === "s0" ? -openingHalf + spec.hingeGap : openingHalf - spec.hingeGap;
+        if (L.hinge === "s0") L.s0 = Math.max(L.s0, hingeS);
+        else L.s1 = Math.min(L.s1, hingeS);
+        hangOn(l.lf.node, leafGroup, along, hingeS - sOf(new Vector3().setFromMatrixPosition(l.lf.node.matrixWorld)));
+      }
       const parts = leafParts(spec.style, L, oakTint, metalTint);
       // into the leaf group's own frame (its pivot and any height fit), so the rig turns it
-      const leafGroup = l.meshes[0]!.parent!;
       const inv = new Matrix4().copy(leafGroup.matrixWorld).invert();
       const add = (kit: DoorKit | null, mat: Material | null, name: string, cast: boolean) => {
         if (!kit || !mat || !kit.g.idx.length) return;
