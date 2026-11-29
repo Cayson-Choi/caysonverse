@@ -93,3 +93,8 @@ export function pinchHeight(height: number, prevSpreadPx: number, currSpreadPx: 
   if (!(prevSpreadPx > 0) || !(currSpreadPx > 0)) return height;
   return height * (prevSpreadPx / currSpreadPx);
 }
+
+/** When the map was last pinched (performance.now()): a place's name under a pinching finger does not open its card on the lift. */
+export const ovGesture = { pinchAt: 0 };
+/** A lift this soon after a pinch is the pinch's, not a tap. */
+export const PINCH_TAP_GUARD_MS = 400;

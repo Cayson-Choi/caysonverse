@@ -5,7 +5,7 @@ import { Html } from "@react-three/drei";
 import { exitOverview, viewState } from "../game/viewState";
 import { OV_VIS_BLEND } from "../game/viewMode";
 import { OV_MIN_HEIGHT } from "../game/overview";
-import { zoomLevel } from "../game/overviewZoom";
+import { PINCH_TAP_GUARD_MS, ovGesture, zoomLevel } from "../game/overviewZoom";
 import { markerRingPx, markerScreenRadiusPx } from "../game/mapMarker";
 import { useViewStore } from "../stores/viewStore";
 import type { Pose, SeatState } from "../game/types";
@@ -25,6 +25,8 @@ function press(fn: () => void) {
     onPointerUp: (e: { stopPropagation(): void }) => {
       e.stopPropagation();
       lastUp = performance.now();
+      // the lift of a finger that was pinching the map is not a tap on the name under it
+      if (lastUp - ovGesture.pinchAt < PINCH_TAP_GUARD_MS) return;
       fn();
     },
     onClick: () => {
@@ -59,7 +61,7 @@ export function meSpot(base: DOMRect, drawn: readonly DOMRect[], vw: number, vh:
 /** The HUD's controls on screen (the chat bar, the buttons, the chat log): the map's chips keep clear of them. */
 function hudBoxes(): DOMRect[] {
   const out: DOMRect[] = [];
-  for (const e of document.querySelectorAll<HTMLElement>("button, input, textarea, [role=group], .cv-chat-rows, .cv-hud-zone, .cv-hud-people")) {
+  for (const e of document.querySelectorAll<HTMLElement>("button, input, textarea, [role=group], .cv-chat-rows, .cv-hud-zone, .cv-hud-people, .cv-compass")) {
     if (e.closest(".cv-map-place, .cv-map-me")) continue;
     const r = e.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) continue;

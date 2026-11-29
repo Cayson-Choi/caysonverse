@@ -30,7 +30,7 @@ import {
   overviewPanDelta,
   OV_FOCUS_HEIGHT,
 } from "./overview";
-import { glideHeight, pinchHeight, wheelHeight } from "./overviewZoom";
+import { glideHeight, ovGesture, pinchHeight, wheelHeight } from "./overviewZoom";
 import { onHotkey } from "./hotkeys";
 import { isUiCaptured } from "./uiCapture";
 import { consumeSuppressedWorldPointer } from "./worldPointerGuard";
@@ -825,6 +825,7 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
             // the map follows the fingers (fingers together → higher); the + / − glide gives way to it
             viewState.ovZoomGoal = null;
             viewState.ovHeight = clampOverviewHeight(pinchHeight(viewState.ovHeight, pinchPrev, curr), fitHeight.current);
+            ovGesture.pinchAt = performance.now();
           } else if (viewState.skyLook && viewState.mode === "fp") {
             zoomSkyBy(Math.exp((pinchPrev - curr) * 0.006)); // fingers apart (curr > prev) = lens in
           } else {
@@ -1030,12 +1031,49 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
       }
     });
 
+    // The map: a finger that lands on a place's name still counts for a pinch (owner 2026-11-29: the names cover much of a phone's
+    // map). Its down / moves reach the chip, not the canvas, so they are taken here; alone it is the chip's tap as before.
+    const chipTouches = new Set<number>();
+    const onChipDown = (e: PointerEvent) => {
+      if (viewState.mode !== "ov" || e.pointerType !== "touch") return;
+      if (!(e.target instanceof Element) || !e.target.closest(".cv-map-place")) return;
+      chipTouches.add(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        pinchPrev = spread(pointers);
+        clickStart = null;
+        taps.reset();
+      }
+    };
+    const onChipMove = (e: PointerEvent) => {
+      if (chipTouches.has(e.pointerId) && pointers.size >= 2) onMove(e);
+      else if (chipTouches.has(e.pointerId)) {
+        const p = pointers.get(e.pointerId);
+        if (p) {
+          p.x = e.clientX;
+          p.y = e.clientY;
+        }
+      }
+    };
+    const onChipUp = (e: PointerEvent) => {
+      if (!chipTouches.delete(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinchPrev = 0;
+    };
+    window.addEventListener("pointerdown", onChipDown, true);
+    window.addEventListener("pointermove", onChipMove, true);
+    window.addEventListener("pointerup", onChipUp, true);
+    window.addEventListener("pointercancel", onChipUp, true);
     el.addEventListener("pointerdown", onDown);
     el.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => {
+      window.removeEventListener("pointerdown", onChipDown, true);
+      window.removeEventListener("pointermove", onChipMove, true);
+      window.removeEventListener("pointerup", onChipUp, true);
+      window.removeEventListener("pointercancel", onChipUp, true);
       el.removeEventListener("pointerdown", onDown);
       el.removeEventListener("pointermove", onMove);
       if (hoverCursor) el.style.cursor = "";
