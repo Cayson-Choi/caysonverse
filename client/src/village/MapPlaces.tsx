@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useFrame } from "@react-three/fiber";
+import { Vector3 } from "three";
 import { Html } from "@react-three/drei";
 import { exitOverview, viewState } from "../game/viewState";
 import { OV_VIS_BLEND } from "../game/viewMode";
@@ -7,7 +8,23 @@ import { useViewStore } from "../stores/viewStore";
 import type { Pose, SeatState } from "../game/types";
 import { MAP_PLACES } from "./villagePlaces";
 import { cancelMapWalk, startMapWalk } from "./mapWalk";
-import { CHIP_GAP_COARSE, CHIP_GAP_FINE, chipSpot, clashes, mapPlaceKey, mapPlaceZRange, type Box } from "./mapPlaceStack";
+import {
+  CHIP_GAP_COARSE,
+  CHIP_GAP_FINE,
+  CHIP_GAP_SMALL,
+  LEADER_MAX_COARSE,
+  LEADER_MAX_FINE,
+  chipSpot,
+  clashes,
+  leaderSpot,
+  mapPlaceKey,
+  onItsPlace,
+  mapPlaceZRange,
+  smallChips,
+  type Box,
+  type Point,
+  type Seg,
+} from "./mapPlaceStack";
 import "./mapPlaces.css";
 
 /**
@@ -65,17 +82,38 @@ function hudBoxes(): DOMRect[] {
   return out;
 }
 
+/** A place's chip (its button; the card, when picked, is the other child). */
+const chipOf = (t: HTMLElement) => t.querySelector<HTMLElement>(":scope > .cv-map-place-tag");
+
+/**
+ * A chip's leader line back to its place: drawn from the place's point (a dot) to the chip's centre, in its own label UNDER every
+ * chip (zIndexRange 0 against the chips' 1..13), so a line that has to pass a chip goes behind it.
+ */
+function setLeader(t: HTMLElement, lead: HTMLElement | null | undefined, dx: number, dy: number) {
+  if (!dx && !dy) return;
+  t.classList.add("has-leader");
+  if (!lead) return;
+  lead.style.display = "";
+  lead.style.setProperty("--cv-lead-len", Math.hypot(dx, dy).toFixed(1) + "px");
+  lead.style.setProperty("--cv-lead-ang", ((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(1) + "deg");
+}
+
+const pA = new Vector3();
+const pB = new Vector3();
+
 export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
   const isOv = useViewStore((s) => s.isOv);
   const [picked, setPicked] = useState<string | null>(null);
   const tags = useRef<(HTMLDivElement | null)[]>([]);
+  const leads = useRef<(HTMLSpanElement | null)[]>([]);
   useEffect(() => {
     if (!isOv) setPicked(null);
   }, [isOv]);
   // a map walk ends with the scene (a reconnect, leaving the village)
   useEffect(() => () => cancelMapWalk(), []);
   const frame = useRef(0);
-  useFrame(() => {
+  const small = useRef(false);
+  useFrame(({ camera }) => {
     // the guide's "지도에서 보기" (viewState.showOnMap): its place's card opens with the map
     if (viewState.ovPick && viewState.mode === "ov") {
       const pick = viewState.ovPick;
@@ -84,8 +122,10 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
     }
     const show = viewState.ovBlend > OV_VIS_BLEND;
     for (const t of tags.current) if (t) t.style.display = show ? "" : "none";
-    // a crowded map (a phone sees the whole village from 200 m up): a name that would sit on one already drawn waits until
-    // the map is zoomed in — the main places first (MAP_PLACES order), the picked one always
+    if (!show) for (const l of leads.current) if (l) l.style.display = "none";
+    // a crowded map (a phone sees the whole village from 200-700 m up): a name that would sit on one already drawn moves aside,
+    // out on a leader line if it must (2026-11-29: none is hidden at the farthest zoom) — the main places first (MAP_PLACES order),
+    // the picked one always
     if (!show || frame.current++ % 6 !== 0) return;
     const drawn: DOMRect[] = [];
     // "내 위치" (QA 2026-11-20: place chips sat over it on a phone) is placed AFTER the chips, so every place keeps its chip: it
@@ -98,24 +138,78 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
     }
     const meBase = meOn ? me!.getBoundingClientRect() : null;
     const order = tags.current.map((t, i) => ({ t, i })).sort((a, b) => Number(b.t?.classList.contains("is-picked")) - Number(a.t?.classList.contains("is-picked")) || a.i - b.i);
-    const gap = window.matchMedia?.("(pointer: coarse)").matches ? CHIP_GAP_COARSE : CHIP_GAP_FINE;
+    const coarse = !!window.matchMedia?.("(pointer: coarse)").matches;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    // a phone's far-out map (the whole village on a 375 px screen): smaller chips, so every name has a place (owner 2026-11-29)
+    const p0 = MAP_PLACES[0]?.label;
+    if (p0) {
+      pA.set(p0.x, 1, p0.z).project(camera);
+      pB.set(p0.x + 10, 1, p0.z).project(camera);
+      const pxPerM = Math.hypot(((pB.x - pA.x) * vw) / 2, ((pB.y - pA.y) * vh) / 2) / 10;
+      small.current = smallChips(small.current, pxPerM, coarse);
+    }
+    const gap = small.current ? CHIP_GAP_SMALL : coarse ? CHIP_GAP_COARSE : CHIP_GAP_FINE;
+    const reach = coarse ? LEADER_MAX_COARSE : LEADER_MAX_FINE;
+    // every chip back to its resting place and size first, then their places' points (a chip on a leader keeps off the others')
+    for (const t of tags.current) {
+      if (!t) continue;
+      t.classList.toggle("is-small", small.current);
+      t.classList.remove("is-compact", "has-leader");
+      t.style.setProperty("--cv-place-dx", "0px");
+      t.style.setProperty("--cv-place-dy", "0px");
+    }
+    for (const l of leads.current) if (l) l.style.display = "none";
+    const anchors: (Point | null)[] = tags.current.map((t) => {
+      const r = t ? chipOf(t)?.getBoundingClientRect() : undefined;
+      return r ? { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 } : null;
+    });
+    const others = (i: number) => anchors.filter((a, j): a is Point => !!a && j !== i);
     // the HUD's controls are taken from the start: a chip never sits under the chat bar or a button (the press would not reach it)
     const hud = hudBoxes();
     const taken: Box[] = [...hud];
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    for (const { t } of order) {
-      const tag = t?.firstElementChild as HTMLElement | null;
+    // a phone's far-out map: "내 위치" keeps its marker (the crowd around it is the chips' to sort out, on their leader lines)
+    const meFirst = small.current && !!meBase;
+    if (meFirst) taken.push({ left: meBase!.left, right: meBase!.right, top: meBase!.top, bottom: meBase!.bottom });
+    const placed: { t: HTMLElement; i: number; rest: Box; box: Box }[] = [];
+    const lines: Seg[] = [];
+    const commit = (t: HTMLElement, i: number, spot: { dx: number; dy: number }, r: Box, lead: boolean, picked: boolean) => {
+      t.style.visibility = "";
+      if (spot.dx || spot.dy) {
+        t.style.setProperty("--cv-place-dx", spot.dx + "px");
+        t.style.setProperty("--cv-place-dy", spot.dy + "px");
+      }
+      if (lead) {
+        setLeader(t, leads.current[i], spot.dx, spot.dy);
+        const a = anchors[i];
+        if (a) lines.push({ a, b: { x: a.x + spot.dx, y: a.y + spot.dy } });
+      }
+      // the picked place keeps its card's room too (the card stays readable over the chips around it)
+      const box = picked ? t.getBoundingClientRect() : r;
+      const moved = { left: box.left + spot.dx, right: box.right + spot.dx, top: box.top + spot.dy, bottom: box.bottom + spot.dy } as DOMRect;
+      taken.push(moved);
+      drawn.push(moved);
+      if (!picked) placed.push({ t, i, rest: r, box: moved });
+    };
+    // the ones with no room near their place: placed after all the others, on a leader line (they know every chip by then)
+    const crowded: { t: HTMLElement; i: number; full: Box; short: Box }[] = [];
+    for (const { t, i } of order) {
+      const tag = t ? chipOf(t) : null;
       if (!t || !tag) continue;
-      // the full name, where it is or a small step away; where there is no room, the short form (the icon, a house's number) the
-      // same way; where even that has none, nothing (zoom in to see it)
-      t.classList.remove("is-compact");
-      t.style.setProperty("--cv-place-dx", "0px");
-      t.style.setProperty("--cv-place-dy", "0px");
+      // the full name, where it is or a small step away; where there is no room, the short form (a house's number, a place's name
+      // without its icon) the same way; then (under the HUD only) a whole chip away; then (a crowded map, below) either one a
+      // little further out on a leader line back to its place; where even that has none, nothing (zoom in to see it)
       const picked = t.classList.contains("is-picked");
-      // in order: the full name near its place, the short form near it, then (under the HUD only) either a whole chip away
       const full = tag.getBoundingClientRect();
-      let r = full;
+      // a phone's far-out map: every chip is placed the tidy way (below), where it is if that is clear, else out on a leader line
+      if (small.current && !picked) {
+        t.classList.add("is-compact");
+        const short = tag.getBoundingClientRect();
+        t.classList.remove("is-compact");
+        crowded.push({ t, i, full, short });
+        continue;
+      }
+      let r: Box = full;
       let spot = picked ? { dx: 0, dy: 0 } : chipSpot(full, taken, vw, vh, gap);
       if (!spot) {
         t.classList.add("is-compact");
@@ -130,29 +224,52 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
             r = full;
           } else spot = chipSpot(short, taken, vw, vh, gap, true);
         }
+        if (!spot) {
+          t.classList.remove("is-compact");
+          crowded.push({ t, i, full, short });
+          continue;
+        }
       }
-      t.style.visibility = spot ? "" : "hidden";
-      if (!spot) continue;
-      if (spot.dx || spot.dy) {
-        t.style.setProperty("--cv-place-dx", spot.dx + "px");
-        t.style.setProperty("--cv-place-dy", spot.dy + "px");
-      }
-      // the picked place keeps its card's room too (the card stays readable over the chips around it)
-      const box = picked ? t.getBoundingClientRect() : r;
-      const moved = { left: box.left + spot.dx, right: box.right + spot.dx, top: box.top + spot.dy, bottom: box.bottom + spot.dy } as DOMRect;
-      taken.push(moved);
-      drawn.push(moved);
+      commit(t, i, spot, r, false, picked);
     }
-    if (me && meBase) {
-      const spot = meSpot(meBase, drawn, window.innerWidth, window.innerHeight);
+    // owner 2026-11-29 ("폰 지도를 끝까지 줄이면 이름 몇 개가 숨겨져요"): the full name on a leader line, else the short form on one
+    for (const { t, i, full, short } of crowded) {
+      let spot = leaderSpot(full, taken, vw, vh, gap, reach, others(i), lines, small.current);
+      let r = full;
+      if (!spot) {
+        spot = leaderSpot(short, taken, vw, vh, gap, reach, others(i), lines, small.current);
+        r = short;
+        if (spot) t.classList.add("is-compact");
+      }
+      if (!spot) t.style.visibility = "hidden";
+      else commit(t, i, spot, r, !onItsPlace(r, spot.dx, spot.dy), false);
+    }
+    if (me && meBase && !meFirst) {
+      const spot = meSpot(meBase, drawn, vw, vh);
       if (spot) {
         me.style.setProperty("--cv-me-dx", spot.dx + "px");
         me.style.setProperty("--cv-me-dy", spot.dy + "px");
       } else {
-        // no clear spot (a crowded map): "내 위치" stays on its marker and is the one on top; the chips it would cover give way
-        for (const { t } of order) {
-          const tag = t?.firstElementChild as HTMLElement | null;
-          if (t && tag && t.style.visibility !== "hidden" && !t.classList.contains("is-picked") && overlaps(tag.getBoundingClientRect(), meBase)) t.style.visibility = "hidden";
+        // no clear spot (a crowded map): "내 위치" stays on its marker and is the one on top; a chip it would cover moves out on a
+        // leader line (2026-11-29), and gives way only where there is no room for one
+        const meBox: Box = { left: meBase.left, right: meBase.right, top: meBase.top, bottom: meBase.bottom };
+        for (const c of placed) {
+          if (!overlaps(c.box as DOMRect, meBase)) continue;
+          const k = taken.indexOf(c.box);
+          if (k >= 0) taken.splice(k, 1);
+          const s = leaderSpot(c.rest, [...taken, meBox], vw, vh, gap, reach, others(c.i), lines);
+          if (!s) {
+            c.t.style.visibility = "hidden";
+            continue;
+          }
+          c.t.style.setProperty("--cv-place-dx", s.dx + "px");
+          c.t.style.setProperty("--cv-place-dy", s.dy + "px");
+          c.t.classList.remove("has-leader");
+          const l = leads.current[c.i];
+          if (l) l.style.display = "none";
+          if (!onItsPlace(c.rest, s.dx, s.dy)) setLeader(c.t, l, s.dx, s.dy);
+          c.box = { left: c.rest.left + s.dx, right: c.rest.right + s.dx, top: c.rest.top + s.dy, bottom: c.rest.bottom + s.dy };
+          taken.push(c.box);
         }
       }
     }
@@ -179,7 +296,7 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
                 {...press(() => setPicked((p) => (p === m.id ? null : m.id)))}
                 aria-expanded={picked === m.id}
               >
-                <span aria-hidden="true">{m.icon}</span>
+                <span className="cv-map-place-icon" aria-hidden="true">{m.icon}</span>
                 <span className="cv-map-place-name">{m.name}</span>
                 {/* the short form on a crowded map: a house keeps its number (fix/flows-1129: an icon-only house chip) */}
                 {m.id.startsWith("house_") && <span className="cv-map-place-short">{m.name.replace(/\s*집$/, "")}</span>}
@@ -203,6 +320,16 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
                 </div>
               )}
             </div>
+          </Html>
+          <Html center zIndexRange={[0, 0]} style={{ pointerEvents: "none" }}>
+            <span
+              ref={(el) => {
+                leads.current[i] = el;
+              }}
+              className={"cv-map-lead" + (m.id.startsWith("house_") ? " is-house" : "")}
+              aria-hidden="true"
+              style={{ display: "none" }}
+            />
           </Html>
         </group>
       ))}

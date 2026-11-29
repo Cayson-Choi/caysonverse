@@ -10,7 +10,7 @@ describe("the map's place chips: the picked card is above every other chip (QA 2
   });
   it("mapPlaceZRange picks the ranges", () => {
     expect(mapPlaceZRange(true)).toEqual([19, 14]);
-    expect(mapPlaceZRange(false)).toEqual([13, 0]);
+    expect(mapPlaceZRange(false)).toEqual([13, 1]);
   });
 });
 
@@ -51,5 +51,63 @@ describe("chipSpot: a map chip keeps clear of the other chips and the HUD (fix/f
     expect(chipSpot(box(100, 4, 80, 36), [box(100, 4, 80, 36)], 375, 812, CHIP_GAP_COARSE)).toBeNull(); // no half step clears it
     const t = chipSpot(box(100, 4, 80, 36), [box(100, 4, 80, 36)], 375, 812, CHIP_GAP_COARSE, true)!;
     expect(t.dy).toBeGreaterThan(0);
+  });
+});
+
+describe("a phone's whole-village map: every place keeps its name (owner 2026-11-29: '폰 지도를 끝까지 줄이면 이름 몇 개가 숨겨져요')", () => {
+  const box = (left: number, top: number, w: number, h: number) => ({ left, top, right: left + w, bottom: top + h });
+  it("leaderSpot finds a clear spot near a boxed-in chip (where chipSpot gives up), on the screen, within reach", async () => {
+    const { chipSpot, leaderSpot, clashes, CHIP_GAP_SMALL, LEADER_MAX_COARSE } = await import("./mapPlaceStack");
+    const chip = box(150, 400, 60, 22);
+    const around = [-70, 0, 70].flatMap((dx) => [-26, 0, 26].map((dy) => box(150 + dx, 400 + dy, 60, 22)));
+    expect(chipSpot(chip, around, 375, 812, CHIP_GAP_SMALL)).toBeNull();
+    const s = leaderSpot(chip, around, 375, 812, CHIP_GAP_SMALL, LEADER_MAX_COARSE)!;
+    expect(s).not.toBeNull();
+    const r = box(150 + s.dx, 400 + s.dy, 60, 22);
+    expect(around.some((d) => clashes(r, d, CHIP_GAP_SMALL))).toBe(false);
+    expect(Math.hypot(s.dx, s.dy)).toBeLessThanOrEqual(LEADER_MAX_COARSE);
+    expect(r.left).toBeGreaterThanOrEqual(4);
+    expect(r.right).toBeLessThanOrEqual(371);
+  });
+  it("a tidy spot first: not on another place's point, not across a line already drawn, its own line past no chip", async () => {
+    const { leaderSpot, segHitsBox, CHIP_GAP_SMALL } = await import("./mapPlaceStack");
+    const chip = box(100, 100, 60, 22);
+    const taken = [box(140, 96, 60, 22)]; // a neighbour over half of it
+    const other = { x: 130, y: 70 }; // another place's point right above
+    const line = { a: { x: 60, y: 140 }, b: { x: 200, y: 140 } }; // a leader line just below
+    const s = leaderSpot(chip, taken, 375, 812, CHIP_GAP_SMALL, 200, [other], [line])!;
+    const r = box(100 + s.dx, 100 + s.dy, 60, 22);
+    expect(other.x > r.left - 8 && other.x < r.right + 8 && other.y > r.top - 8 && other.y < r.bottom + 8).toBe(false);
+    expect(segHitsBox(line.a, line.b, r, -2)).toBe(false);
+    expect(segHitsBox({ x: 130 + s.dx, y: 111 + s.dy }, { x: 130, y: 111 }, taken[0], 1)).toBe(false);
+  });
+  it("stay: where it rests first when that is clear; null only when nothing within reach is", async () => {
+    const { leaderSpot, CHIP_GAP_SMALL } = await import("./mapPlaceStack");
+    expect(leaderSpot(box(100, 100, 60, 22), [], 375, 812, CHIP_GAP_SMALL, 200, [], [], true)).toEqual({ dx: 0, dy: 0 });
+    const wall = [box(0, 0, 375, 812)];
+    expect(leaderSpot(box(100, 100, 60, 22), wall, 375, 812, CHIP_GAP_SMALL, 200)).toBeNull();
+  });
+  it("segHitsBox: through, beside, ending short", async () => {
+    const { segHitsBox } = await import("./mapPlaceStack");
+    const b = box(10, 10, 20, 20);
+    expect(segHitsBox({ x: 0, y: 20 }, { x: 40, y: 20 }, b)).toBe(true);
+    expect(segHitsBox({ x: 0, y: 40 }, { x: 40, y: 40 }, b)).toBe(false);
+    expect(segHitsBox({ x: 0, y: 20 }, { x: 5, y: 20 }, b)).toBe(false);
+    expect(segHitsBox({ x: 0, y: 0 }, { x: 40, y: 40 }, b)).toBe(true);
+  });
+  it("onItsPlace: a chip still over its point needs no line", async () => {
+    const { onItsPlace } = await import("./mapPlaceStack");
+    expect(onItsPlace(box(100, 100, 60, 22), 12, 0)).toBe(true);
+    expect(onItsPlace(box(100, 100, 60, 22), 0, 26)).toBe(false);
+  });
+  it("smallChips: only a phone, only far out, with a gap so a chip never flickers between the sizes", async () => {
+    const { smallChips } = await import("./mapPlaceStack");
+    expect(smallChips(false, 1.2, true)).toBe(true); // 375x812, whole village
+    expect(smallChips(false, 1.9, true)).toBe(true); // 812x375
+    expect(smallChips(false, 1.2, false)).toBe(false); // a PC: never
+    expect(smallChips(false, 2.6, true)).toBe(false);
+    expect(smallChips(true, 2.6, true)).toBe(true); // in the gap: stays as it was
+    expect(smallChips(true, 3.0, true)).toBe(false);
+    expect(smallChips(false, NaN, true)).toBe(false);
   });
 });
