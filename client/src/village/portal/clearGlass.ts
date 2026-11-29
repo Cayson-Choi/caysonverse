@@ -53,6 +53,7 @@ uniform float uNight;
 uniform float uDarkAlpha;
 uniform float uWarmVeil;
 uniform vec4 uShown[ ${CLEAR_GLASS_BOXES} ];
+uniform float uShownK[ ${CLEAR_GLASS_BOXES} ];
 uniform int uShownCount;
 varying vec3 vWorld;
 varying vec3 vNormalW;
@@ -60,7 +61,7 @@ float glassShown( vec2 p ) {
 	for ( int i = 0; i < ${CLEAR_GLASS_BOXES}; i++ ) {
 		if ( i >= uShownCount ) break;
 		vec4 b = uShown[ i ];
-		if ( p.x >= b.x && p.x <= b.z && p.y >= b.y && p.y <= b.w ) return 1.0;
+		if ( p.x >= b.x && p.x <= b.z && p.y >= b.y && p.y <= b.w ) return uShownK[ i ];
 	}
 	return 0.0;
 }
@@ -80,7 +81,7 @@ void main() {
 	float band = smoothstep( - 0.02, 0.06, h ) * ( 1.0 - smoothstep( 0.06, 0.22, h ) );
 	vec3 street = mix( uGround, uSkyHorizon * 0.55, 0.35 + 0.3 * sin( atan( R.z, R.x ) * 9.0 ) );
 	vec3 env = h > 0.0 ? mix( sky, street, band * 0.8 ) : mix( street, uGround, smoothstep( 0.0, - 0.3, h ) );
-	// over a drawn room: clear (alpha = its reflectance); else a dark pane with a lit room's warm glow at night
+	// over a drawn room: clear (alpha = its reflectance); else a dark pane with a lit room's warm glow at night (between: the fade, showFade.ts)
 	float opaque = 1.0 - glassShown( vWorld.xz );
 	vec3 inside = mix( vec3( 0.03, 0.03, 0.032 ), uGlow * 0.55, uNight );
 	float a = mix( F, mix( uDarkAlpha, 1.0, F ), opaque );
@@ -101,8 +102,11 @@ export type GlassBox = readonly [number, number, number, number];
 
 export interface ClearGlass {
   material: ShaderMaterial;
-  /** Set the boxes (village x0, z0, x1, z1) whose rooms are drawn now: their panes are clear. */
-  setShown(boxes: ReadonlyArray<GlassBox>): void;
+  /**
+   * Set the boxes (village x0, z0, x1, z1) whose rooms are drawn now: their panes are clear — by `clear[i]` (0 dark .. 1 clear, default 1:
+   * the fade in and out, showFade.ts). Number writes only (per frame is fine).
+   */
+  setShown(boxes: ReadonlyArray<GlassBox>, clear?: ReadonlyArray<number>): void;
 }
 
 /**
@@ -113,11 +117,12 @@ export interface ClearGlass {
 export function clearGlassMaterial(name = "M_glass", darkAlpha = 0.94, warmVeil = 0): ClearGlass {
   const shown = Array.from({ length: CLEAR_GLASS_BOXES }, () => new Vector4(0, 0, -1, -1));
   const count = { value: 0 };
+  const ks = new Array<number>(CLEAR_GLASS_BOXES).fill(1);
   const material = new ShaderMaterial({
     name,
     vertexShader: VERT,
     fragmentShader: FRAG,
-    uniforms: { ...shared, uShown: { value: shown }, uShownCount: count, uDarkAlpha: { value: darkAlpha }, uWarmVeil: { value: warmVeil } },
+    uniforms: { ...shared, uShown: { value: shown }, uShownK: { value: ks }, uShownCount: count, uDarkAlpha: { value: darkAlpha }, uWarmVeil: { value: warmVeil } },
     transparent: true,
     depthWrite: false,
     side: DoubleSide,
@@ -126,9 +131,12 @@ export function clearGlassMaterial(name = "M_glass", darkAlpha = 0.94, warmVeil 
   material.userData[PICK_SOLID_KEY] = true;
   return {
     material,
-    setShown(boxes) {
+    setShown(boxes, clear) {
       const n = Math.min(CLEAR_GLASS_BOXES, boxes.length);
-      for (let i = 0; i < n; i++) shown[i]!.set(...boxes[i]!);
+      for (let i = 0; i < n; i++) {
+        shown[i]!.set(...boxes[i]!);
+        ks[i] = clear?.[i] ?? 1;
+      }
       count.value = n;
     },
   };
@@ -143,26 +151,31 @@ export function applyClearGlassDayNight(o: Pick<DayNightState, "night" | "lights
   shared.uNight.value = Math.max(o.lights, o.night);
 }
 
-/** The houses' window cards step aside where a house's rooms are drawn (portal/HouseShowcase.tsx sets the box: x0, z0, x1, z1). */
-export const houseCardHide = { uCardHide: { value: new Vector4(0, 0, -1, -1) } };
+/**
+ * The houses' window cards step aside where a house's rooms are drawn (portal/HouseShowcase.tsx sets the box: x0, z0, x1, z1), by
+ * `uCardK` (0 kept .. 1 gone: a dithered fade with the pane's, showFade.ts).
+ */
+export const houseCardHide = { uCardHide: { value: new Vector4(0, 0, -1, -1) }, uCardK: { value: 1 } };
 /** The cards behind the memorial's shop front step aside while the hall is drawn there (portal/MemorialShowcase.tsx). */
-export const memorialCardHide = { uCardHide: { value: new Vector4(0, 0, -1, -1) } };
+export const memorialCardHide = { uCardHide: { value: new Vector4(0, 0, -1, -1) }, uCardK: { value: 1 } };
 
 /**
  * Discard a card material's fragments inside the box `hide` (village x0, z0, x1, z1), in place, chained after its own patch: the lit window
  * cards (a curtain, a painted room) stand where the real room is drawn now.
  */
-export function patchCardHide(m: Material, hide: { value: Vector4 }): void {
+export function patchCardHide(m: Material, hide: { value: Vector4 }, k: { value: number } = { value: 1 }): void {
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (shader, r) => {
     prev?.call(m, shader, r);
     shader.uniforms.uCardHide = hide;
+    shader.uniforms.uCardK = k;
     shader.vertexShader = shader.vertexShader
       .replace("void main() {", "varying vec2 vCardXZ;\nvoid main() {")
       .replace("#include <project_vertex>", "#include <project_vertex>\n\tvCardXZ = ( modelMatrix * vec4( transformed, 1.0 ) ).xz;");
     shader.fragmentShader = shader.fragmentShader.replace(
       "void main() {",
-      "uniform vec4 uCardHide;\nvarying vec2 vCardXZ;\nvoid main() {\n\tif ( vCardXZ.x > uCardHide.x && vCardXZ.x < uCardHide.z && vCardXZ.y > uCardHide.y && vCardXZ.y < uCardHide.w ) discard;",
+      // (the fade: a pixel goes once the share passes its interleaved-gradient-noise threshold — no blending, no sorting)
+      "uniform vec4 uCardHide;\nuniform float uCardK;\nvarying vec2 vCardXZ;\nvoid main() {\n\tif ( vCardXZ.x > uCardHide.x && vCardXZ.x < uCardHide.z && vCardXZ.y > uCardHide.y && vCardXZ.y < uCardHide.w && fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) < uCardK ) discard;",
     );
   };
   const key = m.customProgramCacheKey.bind(m);
@@ -172,5 +185,5 @@ export function patchCardHide(m: Material, hide: { value: Vector4 }): void {
 
 /** The houses' window cards (housesPrep.ts). */
 export function patchWindowCards(m: Material): void {
-  patchCardHide(m, houseCardHide.uCardHide);
+  patchCardHide(m, houseCardHide.uCardHide, houseCardHide.uCardK);
 }

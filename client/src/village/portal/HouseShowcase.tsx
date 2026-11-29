@@ -1,7 +1,7 @@
 import { Component, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
-import { Group, type Material, type Mesh, type Texture } from "three";
+import { Group, type Material, type Mesh, type Object3D, type Texture } from "three";
 import { HOUSE_NUMBERS, houseFloorBounds, type HouseFloor, type HouseNumber } from "@caysonverse/shared/village/houseAreas";
 import { houseSolidBox } from "@caysonverse/shared/village/houseExterior";
 import { useQualityTier } from "../../game/QualityEffects";
@@ -16,6 +16,7 @@ import { applyClearGlassDayNight, houseCardHide, showcaseRooms, type ClearGlass,
 
 const ROOMS_ON = showcaseRooms();
 import { a8House, housePortalRoom } from "./portalRooms";
+import { clearShare, fadeToward, whenDrawable } from "./showFade";
 import { frameToVillage, insideRect } from "./RoomShowcase";
 
 /**
@@ -32,7 +33,8 @@ import { frameToVillage, insideRect } from "./RoomShowcase";
 
 /** The nearest house's rooms are drawn within this distance (m, camera to the house's solid box). */
 export const HOUSE_SHOW_M = { pc: 38, phone: 26 } as const;
-const HYST = 5;
+/** A drawn house counts this much nearer (m): it stays until it is this much past the limit, or another is this much nearer. */
+const HYST = 8;
 
 function boxOf(n: HouseNumber): GlassBox {
   const b = houseSolidBox(a8House(n));
@@ -40,7 +42,7 @@ function boxOf(n: HouseNumber): GlassBox {
 }
 
 /** One house's two floors, drawn in its shell (suspends while its model loads). */
-function HouseRooms({ n, onShown }: { n: HouseNumber; onShown: (n: HouseNumber | null) => void }) {
+function HouseRooms({ n, onShown }: { n: HouseNumber; onShown: (n: HouseNumber | null, drawn?: readonly Object3D[]) => void }) {
   noteHouseRequested(n);
   const tier = useQualityTier();
   const urls = houseUrls(n, tier);
@@ -113,7 +115,10 @@ function HouseRooms({ n, onShown }: { n: HouseNumber; onShown: (n: HouseNumber |
   }, [gltf, n, day]);
   useEffect(() => () => floors.forEach((f) => f.dispose()), [floors]);
   useEffect(() => {
-    onShown(n);
+    onShown(
+      n,
+      floors.map((f) => f.group),
+    );
     return () => onShown(null);
   }, [n, onShown, floors]);
 
@@ -133,60 +138,92 @@ function HouseRooms({ n, onShown }: { n: HouseNumber; onShown: (n: HouseNumber |
 declare global {
   interface Window {
     /** DEV: the house whose rooms are drawn behind its glass now, and the one wanted. */
-    __cvHouseShowcase?: () => { shown: number | null; wanted: number | null };
+    __cvHouseShowcase?: () => { shown: number | null; wanted: number | null; fade: number };
   }
 }
 
-/** The nearest house's rooms behind its glass (mounted with the houses: `glass` is their shared pane material). */
+/**
+ * The nearest house's rooms behind its glass (mounted with the houses: `glass` is their shared pane material). One house at a time
+ * (houseRelease keeps one in memory): a new nearest house waits until the drawn one's panes have faded dark (showFade.ts), then the drawn
+ * one goes and the new one is read, drawn behind its dark panes until it can be drawn whole, and its panes fade clear (its lit window
+ * cards fade out with them, dithered).
+ */
 export function HouseShowcase({ glass }: { glass: ClearGlass | null }) {
+  const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
+  const scene = useThree((s) => s.scene);
   const tier = useQualityTier();
   const phone = tier !== "high";
-  const [wanted, setWanted] = useState<HouseNumber | null>(null);
+  /** The house whose rooms are mounted (read, drawn): follows `wantedRef` once the drawn one has faded out. */
+  const [mounted, setMounted] = useState<HouseNumber | null>(null);
+  const mountedRef = useRef<HouseNumber | null>(null);
   const wantedRef = useRef<HouseNumber | null>(null);
   const shownRef = useRef<HouseNumber | null>(null);
+  /** The house whose rooms can be drawn whole (compiled): its panes may fade clear. */
+  const readyRef = useRef<HouseNumber | null>(null);
+  /** The fade: 0 dark panes and the cards .. 1 clear over the rooms. */
+  const fade = useRef(0);
   const boxes = useMemo(() => new Map(HOUSE_NUMBERS.map((n) => [n, boxOf(n)] as const)), []);
+  const one = useMemo(() => ({ box: [] as GlassBox[], k: [0] }), []);
 
   const onShown = useMemo(
-    () => (n: HouseNumber | null) => {
+    () => (n: HouseNumber | null, drawn: readonly Object3D[] = []) => {
       shownRef.current = n;
       const b = n === null ? null : boxes.get(n)!;
-      glass?.setShown(b ? [b] : []);
       if (b) houseCardHide.uCardHide.value.set(b[0] - 0.4, b[1] - 0.4, b[2] + 0.4, b[3] + 0.4);
       else houseCardHide.uCardHide.value.set(0, 0, -1, -1);
+      // (the same house drawn again — its day light map came in — stays ready: no fade back)
+      if (n !== null && readyRef.current !== n)
+        void whenDrawable(gl, drawn, camera, scene).then(() => {
+          if (shownRef.current === n) readyRef.current = n;
+        });
     },
-    [glass, boxes],
+    [boxes, gl, camera, scene],
   );
 
   useEffect(() => {
     if (!import.meta.env.DEV) return;
-    window.__cvHouseShowcase = () => ({ shown: shownRef.current, wanted: wantedRef.current });
+    window.__cvHouseShowcase = () => ({ shown: shownRef.current, wanted: wantedRef.current, fade: Math.round(fade.current * 100) / 100 });
     return () => {
       delete window.__cvHouseShowcase;
     };
   }, []);
 
-  useFrame(() => {
+  useFrame((_, delta) => {
     const p = camera.position;
     const lim = phone ? HOUSE_SHOW_M.phone : HOUSE_SHOW_M.pc;
     let best: HouseNumber | null = null;
     let bd = Infinity;
     for (const [n, [x0, z0, x1, z1]] of boxes) {
-      const d = Math.hypot(Math.max(x0 - p.x, 0, p.x - x1), Math.max(z0 - p.z, 0, p.z - z1)) - (n === wantedRef.current ? HYST : 0);
+      const d = Math.hypot(Math.max(x0 - p.x, 0, p.x - x1), Math.max(z0 - p.z, 0, p.z - z1)) - (n === mountedRef.current ? HYST : 0);
       if (ROOMS_ON && d < lim && d < bd) (bd = d), (best = n);
     }
-    if (best !== wantedRef.current) {
-      wantedRef.current = best;
-      setWanted(best);
+    wantedRef.current = best;
+    // another house (or none): the drawn one's panes fade dark first
+    if (best !== mountedRef.current && (shownRef.current === null || fade.current === 0)) {
+      mountedRef.current = best;
+      readyRef.current = null;
+      setMounted(best);
     }
+    const on = best !== null && best === mountedRef.current && shownRef.current === best && readyRef.current === best;
+    fade.current = fadeToward(fade.current, on ? 1 : 0, delta);
+    const k = clearShare(fade.current);
+    const n = shownRef.current;
+    if (n === null) glass?.setShown([]);
+    else {
+      one.box[0] = boxes.get(n)!;
+      one.k[0] = k;
+      glass?.setShown(one.box, one.k);
+    }
+    houseCardHide.uCardK.value = n === null ? 0 : k;
     applyClearGlassDayNight(dayNight.outdoor);
   });
 
-  if (wanted === null) return null;
+  if (mounted === null) return null;
   return (
-    <Quiet key={wanted}>
+    <Quiet key={mounted}>
       <Suspense fallback={null}>
-        <HouseRooms n={wanted} onShown={onShown} />
+        <HouseRooms n={mounted} onShown={onShown} />
       </Suspense>
     </Quiet>
   );

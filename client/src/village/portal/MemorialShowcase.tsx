@@ -10,7 +10,8 @@ import { MEMORIAL_LIGHTMAP_URLS, MEMORIAL_MODEL_URL, disposeMemorial, prepareMem
 import { holdMemorialFiles, noteMemorialRequested, setMemorialTier } from "../memorialRelease";
 import { SAMPLE_PHOTO_ATLAS } from "../sampleCubbies";
 import { localArea } from "../villageArea";
-import { applyClearGlassDayNight, clearGlassMaterial, memorialCardHide, showcaseRooms, type ClearGlass } from "./clearGlass";
+import { applyClearGlassDayNight, clearGlassMaterial, memorialCardHide, showcaseRooms, type ClearGlass, type GlassBox } from "./clearGlass";
+import { NearLatch, clearShare, fadeToward, whenDrawable } from "./showFade";
 import { isHallGlass } from "../hallGlass";
 
 const ROOMS_ON = showcaseRooms();
@@ -29,12 +30,13 @@ import { frameToVillage, insideRect } from "./RoomShowcase";
 
 /** The hall is read and drawn within this distance (m) of the porch: far enough that it is in before anyone walks up to the glass. */
 export const MEMORIAL_SHOW_M = { pc: 70, phone: 45 } as const;
-const HYST = 5;
+/** …and let go only this much farther (m; a latch with a hold, showFade.ts). */
+const HYST = 12;
 /** The memorial building's box (village x0, z0, x1, z1): its panes clear and its cards hidden while the hall is drawn. */
 const BUILDING = [-10.4, -68.4, 10.4, -51.6] as const;
 const PORCH = { x: 0, z: -52 } as const;
 
-function HallRoom({ onShown }: { onShown: (on: boolean) => void }) {
+function HallRoom({ onShown }: { onShown: (on: boolean, drawn?: readonly Object3D[]) => void }) {
   noteMemorialRequested();
   const tier = useQualityTier();
   const hall = useGLTF(MEMORIAL_MODEL_URL, DRACO_PATH);
@@ -89,7 +91,7 @@ function HallRoom({ onShown }: { onShown: (on: boolean) => void }) {
     [shown],
   );
   useEffect(() => {
-    onShown(true);
+    onShown(true, [shown.group]);
     return () => onShown(false);
   }, [shown, onShown]);
   const nightAsked = useRef(false);
@@ -137,18 +139,35 @@ function trimVestibule(root: Object3D): () => void {
 
 /** The memorial hall behind the porch's glass (mounted with the village model: `root` its clone, `glass` the village's pane material). */
 export function MemorialShowcase({ root, glass }: { root: Object3D; glass: ClearGlass | null }) {
+  const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
+  const scene = useThree((s) => s.scene);
   const tier = useQualityTier();
   const phone = tier !== "high";
   const [near, setNear] = useState(false);
   const nearRef = useRef(false);
   const nearSince = useRef(0);
   const untrim = useRef<(() => void) | null>(null);
+  const latch = useMemo(() => {
+    const lim = phone ? MEMORIAL_SHOW_M.phone : MEMORIAL_SHOW_M.pc;
+    return new NearLatch(lim, lim + HYST);
+  }, [phone]);
+  /** The hall is drawn (behind the still-dark panes) / can be drawn whole: the fade may start (showFade.ts). */
+  const shownRef = useRef(false);
+  const ready = useRef(false);
+  /** The fade: 0 dark panes and the cards .. 1 clear over the hall. */
+  const fade = useRef(0);
+  const one = useMemo(() => ({ box: [BUILDING] as GlassBox[], k: [0] }), []);
   const onShown = useMemo(
-    () => (on: boolean) => {
+    () => (on: boolean, drawn: readonly Object3D[] = []) => {
       untrim.current?.();
       untrim.current = on ? trimVestibule(root) : null;
-      glass?.setShown(on ? [BUILDING] : []);
+      shownRef.current = on;
+      if (on && !ready.current)
+        void whenDrawable(gl, drawn, camera, scene).then(() => {
+          if (shownRef.current) ready.current = true;
+        });
+      if (!on) ready.current = false;
       if (on) memorialCardHide.uCardHide.value.set(...BUILDING);
       else memorialCardHide.uCardHide.value.set(0, 0, -1, -1);
       if (import.meta.env.DEV) {
@@ -158,18 +177,28 @@ export function MemorialShowcase({ root, glass }: { root: Object3D; glass: Clear
         if (on) w.__cvMemorialShowMs = Math.round(performance.now() - nearSince.current);
       }
     },
-    [glass, root],
+    [root, gl, camera, scene],
   );
-  useFrame(() => {
+  useFrame(({ clock }, delta) => {
     const p = camera.position;
     const d = Math.hypot(p.x - PORCH.x, p.z - PORCH.z);
-    const lim = phone ? MEMORIAL_SHOW_M.phone : MEMORIAL_SHOW_M.pc;
-    const want = ROOMS_ON && (nearRef.current ? d < lim + HYST : d < lim);
-    if (want !== nearRef.current) {
-      nearRef.current = want;
-      if (want) nearSince.current = performance.now();
-      setNear(want);
+    const want = ROOMS_ON && latch.update(d, clock.elapsedTime);
+    if (want && !nearRef.current) {
+      nearRef.current = true;
+      nearSince.current = performance.now();
+      setNear(true);
     }
+    // drawn behind the dark panes until whole, then they fade clear; leaving, they fade dark before the hall goes
+    fade.current = fadeToward(fade.current, want && shownRef.current && ready.current ? 1 : 0, delta);
+    if (!want && nearRef.current && (fade.current === 0 || !shownRef.current)) {
+      nearRef.current = false;
+      fade.current = 0;
+      setNear(false);
+    }
+    const k = clearShare(fade.current);
+    one.k[0] = k;
+    glass?.setShown(shownRef.current ? one.box : [], one.k);
+    memorialCardHide.uCardK.value = k;
     applyClearGlassDayNight(dayNight.outdoor);
   });
   if (!near) return null;

@@ -8,6 +8,7 @@ import { useQualityTier } from "../../game/QualityEffects";
 import { dayNight } from "../dayNightDriver";
 import { driveRoomLights, holdLotRoom, showcaseMaterial, type LoadedRoom } from "../lots/LotRoom";
 import { applyClearGlassDayNight, showcaseRooms, type ClearGlass, type GlassBox } from "./clearGlass";
+import { clearShare, fadeToward, whenDrawable } from "./showFade";
 
 const ROOMS_ON = showcaseRooms();
 import { LOT_ROOM_PLACE, PORTAL_LOT_UNITS, lotPortalRoom, type PortalFrame, type PortalRoom } from "./portalRooms";
@@ -40,8 +41,8 @@ export const PC_MAX = 3;
 export const SHOW_AFTER_S = 4;
 /** How much of the village's live sun and sky reaches a room seen from outside (its bake carries its light). */
 export const SHOW_DIRECT = 0.18;
-/** The re-check's hysteresis (m). */
-const HYST = 8;
+/** The re-check's hysteresis (m): a drawn room counts this much nearer (it stays drawn until it is this much past the limit). */
+const HYST = 12;
 
 /** Room frame → village, as a matrix (the frame's rotation is a quarter turn, its inverse its transpose). */
 export function frameToVillage(fr: PortalFrame): Matrix4 {
@@ -207,7 +208,7 @@ function lotEntries(): LotEntry[] {
 declare global {
   interface Window {
     /** DEV: the rooms drawn behind the lots' glass now, and those wanted. */
-    __cvRoomShowcase?: () => { shown: string[]; wanted: string[] };
+    __cvRoomShowcase?: () => { shown: string[]; wanted: string[]; fade: Record<string, number> };
   }
 }
 
@@ -264,12 +265,19 @@ interface Active {
   release: () => void;
   shown: Shown | null;
   live: boolean;
+  /** drawable whole (its programs compiled): its panes may fade clear (showFade.ts) */
+  ready: boolean;
+  /** no longer wanted: its panes fade dark, then it is let go */
+  leaving: boolean;
+  /** the fade: 0 dark panes .. 1 clear over the room */
+  k: number;
 }
 
 /** The lots' rooms behind their glass and doors (mounted with the lots: `root` their model, `glass` their shared pane material). */
 export function LotRoomShowcase({ root, glass }: { root: Object3D; glass: ClearGlass | null }) {
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
+  const scene = useThree((s) => s.scene);
   const tier = useQualityTier();
   const phone = tier !== "high";
   const entries = useMemo(lotEntries, []);
@@ -286,17 +294,29 @@ export function LotRoomShowcase({ root, glass }: { root: Object3D; glass: ClearG
 
   const untrim = useRef<() => void>(() => {});
   /** The glass clear over the drawn rooms, and the lots' stand-ins out of them (all at once: the shells are merged across lots). */
+  const drawnRef = useRef<LotEntry[]>([]);
+  const drawnBoxes = useRef<GlassBox[]>([]);
+  const clear = useMemo(() => [] as number[], []);
   const sync = () => {
     const drawn = entries.filter((e) => active.current.get(e.id)?.shown);
-    glass?.setShown(drawn.map((e) => e.box));
+    drawnRef.current = drawn;
+    drawnBoxes.current = drawn.map((e) => e.box);
+    syncClear();
     untrim.current();
     untrim.current = trimStandIns(root, drawn);
+  };
+  /** The drawn rooms' panes at their fade (per frame: number writes). */
+  const syncClear = () => {
+    const drawn = drawnRef.current;
+    clear.length = drawn.length;
+    drawn.forEach((e, i) => (clear[i] = clearShare(active.current.get(e.id)?.k ?? 0)));
+    glass?.setShown(drawnBoxes.current, clear);
   };
 
   const start = (e: LotEntry) => {
     const h = holdLotRoom(e.area, gl, phone);
     if (!h) return;
-    const a: Active = { release: h.release, shown: null, live: true };
+    const a: Active = { release: h.release, shown: null, live: true, ready: false, leaving: false, k: 0 };
     active.current.set(e.id, a);
     h.promise
       .then((loaded) => {
@@ -304,6 +324,10 @@ export function LotRoomShowcase({ root, glass }: { root: Object3D; glass: ClearG
         a.shown = showRoom(loaded, e.room, direct, night);
         holder.add(a.shown.group);
         sync();
+        // drawn behind its dark panes until it can be drawn whole; then they fade clear
+        return whenDrawable(gl, [a.shown.group], camera, scene).then(() => {
+          a.ready = true;
+        });
       })
       .catch((err: unknown) => {
         // (a failed read must not hold the queue: the next look tries again)
@@ -340,14 +364,15 @@ export function LotRoomShowcase({ root, glass }: { root: Object3D; glass: ClearG
     if (!import.meta.env.DEV) return;
     window.__cvRoomShowcase = () => ({
       shown: [...active.current].filter(([, a]) => a.shown).map(([id]) => id),
-      wanted: [...active.current.keys()],
+      wanted: [...active.current].filter(([, a]) => !a.leaving).map(([id]) => id),
+      fade: Object.fromEntries([...active.current].map(([id, a]) => [id, Math.round(a.k * 100) / 100])),
     });
     return () => {
       delete window.__cvRoomShowcase;
     };
   }, []);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, delta) => {
     // the rooms are for walking up to: none is read while the entry's loading screen covers the plaza (fix/entry-full-load), and the
     // SHOW_AFTER_S wait counts from its lifting
     if (entryCovering()) mountedAt.current = clock.elapsedTime;
@@ -364,9 +389,15 @@ export function LotRoomShowcase({ root, glass }: { root: Object3D; glass: ClearG
       .sort((a, b) => a.d - b.d)
       .slice(0, phone ? PHONE_MAX : PC_MAX);
     const want = new Set(near.map((x) => x.e.id));
-    for (const id of [...act.keys()]) if (!want.has(id)) stop(id);
-    // one read at a time, nearest first, once the village has settled
-    if (clock.elapsedTime - mountedAt.current > SHOW_AFTER_S && ![...act.values()].some((a) => !a.shown)) {
+    // a room no longer wanted fades its panes dark first, then goes; wanted again meanwhile, it fades back
+    for (const [id, a] of [...act]) {
+      a.leaving = !want.has(id);
+      a.k = fadeToward(a.k, !a.leaving && a.ready ? 1 : 0, delta);
+      if (a.leaving && a.k === 0) stop(id);
+    }
+    syncClear();
+    // one read at a time, nearest first, once the village has settled (and nothing is on its way out: never one room more than the cap)
+    if (clock.elapsedTime - mountedAt.current > SHOW_AFTER_S && ![...act.values()].some((a) => !a.shown || a.leaving)) {
       const next = near.find((x) => !act.has(x.e.id));
       if (next) start(next.e);
     }

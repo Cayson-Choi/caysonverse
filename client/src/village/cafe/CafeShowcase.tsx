@@ -23,6 +23,7 @@ import { dayNight } from "../dayNightDriver";
 import { trimMesh } from "../street/streetTrim";
 import { driveRoomLights, holdLotRoom, lotRoomLoaded, showcaseMaterial, type LoadedRoom } from "../lots/LotRoom";
 import { makeKitchen, setKitchenLight } from "./cafeKitchen";
+import { NearLatch, clearShare, fadeToward, whenDrawable } from "../portal/showFade";
 
 /**
  * 케이슨 카페 from the village (owner 2026-11-21: "유리창이 뭔가 사실적이지 않아 … 불꺼진 창문도 불이 켜져있는 걸로", "모든 유리창을 투명하게
@@ -55,6 +56,11 @@ declare global {
 
 /** The rooms behind the glass are read and drawn within this distance (m) of the camera; beyond, the glass alone. */
 export const CAFE_SHOW_M = { pc: 75, phone: 55 } as const;
+/**
+ * …and let go only beyond this much farther (m). The plaza's spawn is 58 m from the café: with 8 m (to 63) moving about the plaza on a
+ * phone switched the rooms both ways (fix 2026-11-30, showFade.ts); at 16 the plaza's far side (~72 m) is where they go.
+ */
+export const CAFE_SHOW_HYST_M = 16;
 /** A PC starts the café rooms' own (walk-in) files within this distance (m) of the camera. */
 export const CAFE_WALK_IN_M = 22;
 /** How much of the village's live sun and sky reaches the rooms seen from outside (the bake carries their light). */
@@ -424,6 +430,7 @@ const CENTRE = new Vector3(CX, 3, CZ);
 export function CafeShowcase({ root }: { root: Object3D }) {
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
+  const scene = useThree((s) => s.scene);
   const tier = useQualityTier();
   const phone = tier !== "high";
   const direct = useMemo(() => ({ value: CAFE_SHOW_DIRECT }), []);
@@ -452,10 +459,20 @@ export function CafeShowcase({ root }: { root: Object3D }) {
     return () => s.undo();
   }, [root]);
 
-  // 2. the rooms, read while the camera is near (held: the same cache the rooms use)
+  // 2. the rooms, read while the camera is near (held: the same cache the rooms use). Wanted through a latch (a wide band and a hold), drawn
+  // behind the still-dark panes until they can be drawn whole, then the panes fade clear; on leaving they fade dark first, and only then
+  // are the rooms let go (showFade.ts — fix 2026-11-30: the windows' lit glow popped to the dark, half-drawn room in one frame)
+  const latch = useMemo(() => {
+    const lim = phone ? CAFE_SHOW_M.phone : CAFE_SHOW_M.pc;
+    return new NearLatch(lim, lim + CAFE_SHOW_HYST_M);
+  }, [phone]);
   const [near, setNear] = useState(false);
   const nearRef = useRef(false);
   const [shown, setShown] = useState<Shown[]>([]);
+  /** The rooms (and the kitchen) can be drawn whole: the fade may start. */
+  const ready = useRef(false);
+  /** The fade: 0 the dark far panes .. 1 clear over the rooms. */
+  const fade = useRef(0);
   useEffect(() => {
     if (!near) return;
     let live = true;
@@ -465,14 +482,20 @@ export function CafeShowcase({ root }: { root: Object3D }) {
       if (!live) return;
       rooms.forEach((r, i) => made.push(showRoom(r, AREAS[i]!.area, AREAS[i]!.y, direct, night)));
       setShown([...made]);
+      kitchen.room.visible = kitchen.bulbs.visible = true;
+      return whenDrawable(gl, [...made.map((m) => m.group), kitchen.room, kitchen.bulbs], camera, scene).then(() => {
+        if (live) ready.current = true;
+      });
     }).catch((err: unknown) => console.error("[cafe] facade rooms", err));
     return () => {
       live = false;
+      ready.current = false;
+      fade.current = 0;
       setShown([]);
       for (const s of made) s.dispose();
       for (const h of holds) h.release();
     };
-  }, [near, gl, phone, direct, night]);
+  }, [near, gl, phone, direct, night, kitchen, camera, scene]);
   // a PC walks into the PC files: start them too (the door's prefetch of the rooms' own) — only once the entry's loading screen has
   // lifted, and only when the camera comes up to the café (fix/entry-full-load: ~25 MB for walking in, not for the plaza's view; read
   // from the plaza they cost 0.5-1 s frames right after the reveal)
@@ -490,29 +513,33 @@ export function CafeShowcase({ root }: { root: Object3D }) {
   useEffect(() => {
     if (!import.meta.env.DEV) return;
     window.__cvCafeReady = () => lotRoomLoaded("lot:lot_cafe_room");
-    window.__cvCafeFacade = () => ({ stripped: strip, near, rooms: shown.map((s) => s.group.name), panes: CAFE_OPENINGS.length, opaque: glass.mat.uniforms.uOpaque!.value, kitchen: { shown: kitchen.room.visible, triangles: kitchen.triangles } });
+    window.__cvCafeFacade = () => ({ stripped: strip, near, rooms: shown.map((s) => s.group.name), panes: CAFE_OPENINGS.length, opaque: glass.mat.uniforms.uOpaque!.value, fade: fade.current, kitchen: { shown: kitchen.room.visible, triangles: kitchen.triangles } });
     return () => {
       delete window.__cvCafeFacade;
     };
   }, [strip, near, shown, glass, kitchen]);
 
-  useFrame(({ clock }) => {
+  useFrame(({ clock }, delta) => {
     const d = camera.position.distanceTo(CENTRE);
     const wantClose = closeRef.current ? d < CAFE_WALK_IN_M + 6 : d < CAFE_WALK_IN_M;
     if (wantClose !== closeRef.current) {
       closeRef.current = wantClose;
       setClose(wantClose);
     }
-    const lim = phone ? CAFE_SHOW_M.phone : CAFE_SHOW_M.pc;
-    const want = nearRef.current ? d < lim + 8 : d < lim;
-    if (want !== nearRef.current) {
-      nearRef.current = want;
-      setNear(want);
+    const want = latch.update(d, clock.elapsedTime);
+    if (want && !nearRef.current) {
+      nearRef.current = true;
+      setNear(true);
+    }
+    fade.current = fadeToward(fade.current, want && ready.current && shown.length === AREAS.length ? 1 : 0, delta);
+    if (!want && nearRef.current && fade.current === 0) {
+      nearRef.current = false;
+      setNear(false);
     }
     const o = dayNight.outdoor;
     const u = glass.mat.uniforms;
     const day = Math.max(0, Math.min(1, 1 - o.night));
-    u.uOpaque!.value = shown.length === AREAS.length ? 0 : 1;
+    u.uOpaque!.value = 1 - clearShare(fade.current);
     u.uNight!.value = Math.max(o.lights, o.night);
     (u.uSkyTop!.value as Vector3).set(0.3 * day + 0.02, 0.5 * day + 0.03, 0.85 * day + 0.06);
     (u.uSkyHorizon!.value as Vector3).set(0.85 * day + 0.04 + 0.3 * o.golden, 0.85 * day + 0.04 + 0.12 * o.golden, 0.9 * day + 0.07);
@@ -520,7 +547,7 @@ export function CafeShowcase({ root }: { root: Object3D }) {
     direct.value = CAFE_SHOW_DIRECT * day;
     night.value = Math.max(o.night, o.lights * 0.8);
     // the kitchen: drawn with the rooms (beyond, the panes are a dark sheet); daylight through its windows, its pendants with the village's lamps
-    kitchen.room.visible = kitchen.bulbs.visible = nearRef.current;
+    kitchen.room.visible = kitchen.bulbs.visible = nearRef.current && shown.length === AREAS.length;
     setKitchenLight(kitchen.material, kitchen.bulbMaterial, day, Math.min(1, Math.max(o.lights, o.night)));
     for (const s of shown) driveRoomLights(s.loaded, clock.elapsedTime);
   });

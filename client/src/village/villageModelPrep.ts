@@ -1024,7 +1024,7 @@ export function prepareVillage(
     if (!source) continue;
     const lit = litMaterial(source, kind);
     // the cards behind the memorial's shop front step aside while the hall itself is drawn there (portal/MemorialShowcase.tsx)
-    if (kind === "window") patchCardHide(lit, memorialCardHide.uCardHide);
+    if (kind === "window") patchCardHide(lit, memorialCardHide.uCardHide, memorialCardHide.uCardK);
     own.push(lit);
     swapMaterial(root, name, lit);
   }
