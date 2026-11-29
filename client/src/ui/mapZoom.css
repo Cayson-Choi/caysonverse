@@ -1,0 +1,86 @@
+/* The map's zoom stack (MapZoomControls.tsx): + / the scale / − on the left edge, the HUD's dark chips (hud.css .cv-hud-btn). */
+.cv-map-zoom {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-family: "Noto Sans KR", system-ui, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cv-map-zoom-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  font: inherit;
+  font-size: 30px;
+  font-weight: 500;
+  line-height: 1;
+  color: #f2eeff;
+  background: rgba(18, 14, 36, 0.72);
+  border: 1px solid rgba(150, 130, 220, 0.35);
+  border-radius: 12px;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+.cv-map-zoom-btn:hover {
+  background: rgba(28, 22, 54, 0.85);
+  border-color: rgba(170, 150, 255, 0.6);
+}
+.cv-map-zoom-btn:active {
+  background: rgba(96, 74, 166, 0.72);
+}
+/* the closest step / the whole map: dimmed, does nothing */
+.cv-map-zoom-btn:disabled,
+.cv-map-zoom-btn:disabled:hover {
+  opacity: 0.5;
+  background: rgba(18, 14, 36, 0.72);
+  border-color: rgba(150, 130, 220, 0.35);
+  cursor: default;
+}
+.cv-map-zoom-scale {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 48px;
+  padding: 5px 4px 6px;
+  border-radius: 10px;
+  background: rgba(18, 14, 36, 0.72);
+  border: 1px solid rgba(150, 130, 220, 0.35);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* the scale's bar: as long on screen as the distance it says (a nav's scale) */
+.cv-map-zoom-bar {
+  display: block;
+  height: 4px;
+  min-width: 8px;
+  border: 1.5px solid #ffffff;
+  border-top: 0;
+  box-sizing: border-box;
+}
+/* a phone: a little bigger to press */
+@media (pointer: coarse) {
+  .cv-map-zoom-btn {
+    width: 52px;
+    height: 52px;
+  }
+  .cv-map-zoom-scale {
+    min-width: 52px;
+  }
+}

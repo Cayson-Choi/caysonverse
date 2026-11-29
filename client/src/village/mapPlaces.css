@@ -39,12 +39,10 @@
 .cv-map-place.is-picked .cv-map-place-tag {
   background: #8b5cf6;
 }
-/* the short form on a crowded map: a house keeps its number ("🏠 8번"), any other place its name without the icon ("학교") —
-   never an icon-only chip (owner 2026-11-29: a phone's whole-village map hid names) */
-.cv-map-place.is-house.is-compact .cv-map-place-name,
-.cv-map-place.is-compact:not(.is-house) .cv-map-place-icon {
+.cv-map-place.is-compact .cv-map-place-name {
   display: none;
 }
+/* a house's short form keeps its number ("🏠 8번"): never an icon-only house chip */
 .cv-map-place-short {
   display: none;
 }
@@ -68,52 +66,6 @@
     position: absolute;
     inset: -6px -4px;
   }
-}
-/* a phone's far-out map (MapPlaces smallChips: the whole village on a 375 px screen): smaller chips, so every place keeps its
-   name on the screen; zoomed in, the big chips (and their 48 px presses) come back */
-.cv-map-place.is-small .cv-map-place-tag,
-.cv-map-place.is-small.is-house .cv-map-place-tag {
-  min-height: 22px;
-  gap: 3px;
-  padding: 1px 7px;
-  border-width: 1.5px;
-  font-size: 11.5px;
-}
-.cv-map-place.is-small.is-house .cv-map-place-tag {
-  padding: 1px 6px;
-  font-size: 11px;
-}
-.cv-map-place.is-small .cv-map-place-tag::after {
-  inset: -3px -2px;
-}
-/* a chip moved out of a crowd on a leader line (MapPlaces leaderSpot): a thin line from a dot on its place to the chip, in its own
-   label under every chip (a line that passes a chip goes behind it) */
-.cv-map-lead {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: var(--cv-lead-len, 0px);
-  height: 2px;
-  margin-top: -1px;
-  background: #ffffff;
-  box-shadow: 0 0 0 1px rgba(27, 33, 71, 0.5);
-  transform-origin: 0 50%;
-  transform: rotate(var(--cv-lead-ang, 0deg));
-  pointer-events: none;
-}
-.cv-map-lead::before {
-  content: "";
-  position: absolute;
-  left: -4px;
-  top: -3px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #4b4fd8;
-  box-shadow: 0 0 0 1.5px #ffffff;
-}
-.cv-map-lead.is-house::before {
-  background: #6b4f2e;
 }
 .cv-map-place-card {
   display: grid;

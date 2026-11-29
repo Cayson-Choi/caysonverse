@@ -37,6 +37,7 @@ import { JumpButton } from "../ui/JumpButton";
 import { MenuPanel } from "../ui/MenuPanel";
 import { CoachMarks } from "../ui/CoachMarks";
 import { ClickHint } from "../ui/ClickHint";
+import { MapZoomControls } from "../ui/MapZoomControls";
 import { startJumpSync } from "../net/jumpSync";
 import { isTouchDevice } from "../device";
 import { getRenderProfile } from "./renderProfile";
@@ -345,6 +346,8 @@ export function PlayShell(p: PlayShellProps) {
         {isTouchDevice && <ChatLog />}
         {p.hudColumn}
       </HudTop>
+      {/* the map's + / scale / − on the left edge (only while the map is open) */}
+      <MapZoomControls />
       {/* E / F and the context button: the benches and the scene's own targets. */}
       <ActionButton pose={pose} seat={seat} />
       {isTouchDevice && <JumpButton sessionId={identity.sessionId} />}

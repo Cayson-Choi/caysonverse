@@ -24,8 +24,8 @@ export const OV_FIT_MARGIN = 1.05;
 /** Lowest the overview camera may zoom to (m) — close enough to read one corridor. */
 export const OV_MIN_HEIGHT = 15;
 
-/** Highest zoom-out, as a multiple of the whole-map fit height (a touch past full view). */
-export const OV_MAX_HEIGHT_FACTOR = 1.1;
+/** Highest zoom-out, as a multiple of the whole-map fit height: the whole map (zoom step 0, overviewZoom.ts), what the map opens on. */
+export const OV_MAX_HEIGHT_FACTOR = 1;
 
 /** An axis-aligned world rectangle (WORLD_BOUNDS shape). */
 export interface Bounds {

@@ -50,6 +50,10 @@ export interface ViewState {
   ovCenterZ: number;
   /** Overview camera height (m) — the zoom level. 0 until CameraRig seeds a fit. */
   ovHeight: number;
+  /** The map's + / − glide: the height (m) ovHeight eases toward (CameraRig), or null. The wheel or a pinch drops it. */
+  ovZoomGoal: number | null;
+  /** The whole-map fit height (m) for this viewport (CameraRig writes it every frame): zoom step 0. 0 until the first frame. */
+  ovFit: number;
   /**
    * Where the next overview opens (the guide's "지도에서 보기"): CameraRig frames this spot, zoomed in, on the entry frame instead
    * of the whole map, and drops it. Null: the whole map.
@@ -80,6 +84,8 @@ export const viewState: ViewState = {
   ovCenterX: 0,
   ovCenterZ: 0,
   ovHeight: 0,
+  ovZoomGoal: null,
+  ovFit: 0,
   ovFocus: null,
   ovPick: null,
   orbitGoal: null,
@@ -306,6 +312,8 @@ export function resetViewMode(): void {
   viewState.ovCenterX = 0;
   viewState.ovCenterZ = 0;
   viewState.ovHeight = 0;
+  viewState.ovZoomGoal = null;
+  viewState.ovFit = 0;
   viewState.ovFocus = null;
   viewState.ovPick = null;
   viewState.orbitGoal = null;

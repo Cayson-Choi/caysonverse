@@ -30,6 +30,7 @@ import {
   overviewPanDelta,
   OV_FOCUS_HEIGHT,
 } from "./overview";
+import { glideHeight, pinchHeight, wheelHeight } from "./overviewZoom";
 import { onHotkey } from "./hotkeys";
 import { isUiCaptured } from "./uiCapture";
 import { consumeSuppressedWorldPointer } from "./worldPointerGuard";
@@ -821,11 +822,9 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
         const curr = spread(pointers);
         if (pinchPrev > 0) {
           if (viewState.mode === "ov") {
-            const delta = pinchPrev - curr; // fingers together → positive → zoom out
-            viewState.ovHeight = clampOverviewHeight(
-              viewState.ovHeight + delta * CAMERA.ovPinchSpeed,
-              fitHeight.current,
-            );
+            // the map follows the fingers (fingers together → higher); the + / − glide gives way to it
+            viewState.ovZoomGoal = null;
+            viewState.ovHeight = clampOverviewHeight(pinchHeight(viewState.ovHeight, pinchPrev, curr), fitHeight.current);
           } else if (viewState.skyLook && viewState.mode === "fp") {
             zoomSkyBy(Math.exp((pinchPrev - curr) * 0.006)); // fingers apart (curr > prev) = lens in
           } else {
@@ -998,12 +997,11 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      // Overview: the wheel zooms the top-down HEIGHT (clamped [15 m, fit×1.1]).
+      // Overview: the wheel zooms the top-down HEIGHT (clamped [15 m, the whole-map fit]), the same share per notch at any
+      // height; the + / − glide gives way to it.
       if (viewState.mode === "ov") {
-        viewState.ovHeight = clampOverviewHeight(
-          viewState.ovHeight + e.deltaY * CAMERA.ovZoomSpeed,
-          fitHeight.current,
-        );
+        viewState.ovZoomGoal = null;
+        viewState.ovHeight = clampOverviewHeight(wheelHeight(viewState.ovHeight, e.deltaY), fitHeight.current);
         return;
       }
       // The star finder's sky view: the wheel narrows / widens the lens (never leaves first person).
@@ -1162,6 +1160,7 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
       viewState.ovCenterX = (mapBounds.minX + mapBounds.maxX) / 2;
       viewState.ovCenterZ = (mapBounds.minZ + mapBounds.maxZ) / 2;
       viewState.ovHeight = fitHeight.current;
+      viewState.ovZoomGoal = null;
     }
     // A place to show (the guide's "지도에서 보기", viewState.showOnMap): centre on it, zoomed in to a part of the map. Read on
     // any overview frame, so an open map is re-framed too; dropped once applied (MapPlaces opens the card of `ovPick`).
@@ -1170,8 +1169,16 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
       viewState.ovCenterX = c.x;
       viewState.ovCenterZ = c.z;
       viewState.ovHeight = clampOverviewHeight(fitHeight.current * OV_FOCUS_HEIGHT, fitHeight.current);
+      viewState.ovZoomGoal = null;
       viewState.ovFocus = null;
     }
+    viewState.ovFit = fitHeight.current;
+    // the map's + / − buttons (MapZoomControls): a short glide to the step they chose
+    if (viewState.mode === "ov" && viewState.ovZoomGoal !== null && viewState.ovHeight > 0) {
+      const g = glideHeight(viewState.ovHeight, clampOverviewHeight(viewState.ovZoomGoal, fitHeight.current), delta);
+      viewState.ovHeight = g.height;
+      if (g.done) viewState.ovZoomGoal = null;
+    } else if (viewState.mode !== "ov") viewState.ovZoomGoal = null;
     lastFrameMode.current = viewState.mode;
 
     // ── Third-person pose ── the follow rig's (followRig.ts): the player's orbit, read and never written, shaped for
