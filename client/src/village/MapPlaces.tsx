@@ -4,6 +4,7 @@ import { Vector3 } from "three";
 import { Html } from "@react-three/drei";
 import { exitOverview, viewState } from "../game/viewState";
 import { OV_VIS_BLEND } from "../game/viewMode";
+import { markerRingPx, markerScreenRadiusPx } from "../game/mapMarker";
 import { useViewStore } from "../stores/viewStore";
 import type { Pose, SeatState } from "../game/types";
 import { MAP_PLACES } from "./villagePlaces";
@@ -168,6 +169,17 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
     // the HUD's controls are taken from the start: a chip never sits under the chat bar or a button (the press would not reach it)
     const hud = hudBoxes();
     const taken: Box[] = [...hud];
+    // the "내 위치" marker itself (OverviewMarker's red disc and ring) is taken from the start too: a chip never sits on it, or on a
+    // phone's small marker (14 px since 2026-11-29) the chip hid it whole (the 버스정류장 chip on its leader line, over the plaza)
+    if (meOn) {
+      pA.set(pose.x, 0.5, pose.z).project(camera);
+      pB.set(pose.x + 10, 0.5, pose.z).project(camera);
+      const pxPerM = Math.hypot(((pB.x - pA.x) * vw) / 2, ((pB.y - pA.y) * vh) / 2) / 10;
+      const r = markerScreenRadiusPx(markerRingPx(vw, vh), pxPerM) + 2;
+      const cx = ((pA.x + 1) / 2) * vw;
+      const cy = ((1 - pA.y) / 2) * vh;
+      taken.push({ left: cx - r, right: cx + r, top: cy - r, bottom: cy + r });
+    }
     // a phone's far-out map: "내 위치" keeps its marker (the crowd around it is the chips' to sort out, on their leader lines)
     const meFirst = small.current && !!meBase;
     if (meFirst) taken.push({ left: meBase!.left, right: meBase!.right, top: meBase!.top, bottom: meBase!.bottom });

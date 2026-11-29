@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MARKER_MIN_RING_PX, MARKER_PHONE_RING_PX, blinkOpacity, markerRadiusMetres, markerRingPx, metresPerPixel, ripplePhase } from "./mapMarker";
+import { MARKER_MIN_RING_PX, MARKER_PHONE_RING_PX, blinkOpacity, markerRadiusMetres, markerRingPx, markerScreenRadiusPx, metresPerPixel, ripplePhase } from "./mapMarker";
 
 const FOV = (50 * Math.PI) / 180;
 
@@ -51,5 +51,13 @@ describe("phone marker size (owner 2026-11-29: too big on the phone map)", () =>
     expect(MARKER_PHONE_RING_PX).toBeGreaterThanOrEqual(MARKER_MIN_RING_PX);
     const r = markerRadiusMetres(209, FOV, 812, markerRingPx(375, 812));
     expect(r / metresPerPixel(209, FOV, 812)).toBeCloseTo(MARKER_PHONE_RING_PX, 3);
+  });
+});
+
+describe("the marker's screen radius the map chips keep clear of", () => {
+  it("is the ring's px on a far map, the 1.75 m floor on a close one, never under the minimum", () => {
+    expect(markerScreenRadiusPx(MARKER_PHONE_RING_PX, 1)).toBe(MARKER_PHONE_RING_PX);
+    expect(markerScreenRadiusPx(MARKER_PHONE_RING_PX, 20)).toBeCloseTo(35);
+    expect(markerScreenRadiusPx(4, 0)).toBe(MARKER_MIN_RING_PX);
   });
 });

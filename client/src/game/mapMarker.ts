@@ -30,6 +30,14 @@ export function markerRadiusMetres(height: number, fovRad: number, viewportHeigh
   return Math.max(1.75, metresPerPixel(height, fovRad, viewportHeightPx) * px);
 }
 
+/**
+ * The marker's outer ring radius ON SCREEN (px), for the map's place chips to keep clear of: the ring's `ringPx`, or more where the
+ * 1.75 m floor of markerRadiusMetres is the larger (a close map; `pxPerMetre` = screen px per metre of ground at the marker).
+ */
+export function markerScreenRadiusPx(ringPx: number, pxPerMetre: number): number {
+  return Math.max(ringPx, MARKER_MIN_RING_PX, pxPerMetre > 0 ? 1.75 * pxPerMetre : 0);
+}
+
 /** Blink: opacity 0.35 (dim) .. 1 (bright), a smooth square-ish pulse of period MARKER_BLINK_SEC. */
 export function blinkOpacity(seconds: number): number {
   const s = Math.sin((seconds / MARKER_BLINK_SEC) * Math.PI * 2);

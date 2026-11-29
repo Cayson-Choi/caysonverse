@@ -76,10 +76,11 @@ export function OverviewMarker({ pose }: { pose: Pose }) {
         <circleGeometry args={[0.66, 40]} />
         <meshBasicMaterial ref={mat(discMat)} color={RED} transparent opacity={1} side={DoubleSide} depthTest={false} toneMapped={false} />
       </mesh>
-      {/* The white centre: stays solid, so the exact spot never blinks away. */}
+      {/* The white centre: stays solid, so the exact spot never blinks away. Transparent (at full opacity) like the disc, so it is
+          drawn in the same list AFTER it (renderOrder 999 > 998): an opaque centre was drawn first and the disc covered it. */}
       <mesh position={[0, 0.54, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={999}>
         <circleGeometry args={[0.22, 24]} />
-        <meshBasicMaterial color="#ffffff" side={DoubleSide} depthTest={false} toneMapped={false} />
+        <meshBasicMaterial color="#ffffff" transparent opacity={1} side={DoubleSide} depthTest={false} toneMapped={false} />
       </mesh>
       <Html center zIndexRange={[16, 0]} style={{ pointerEvents: "none" }}>
         <div ref={tagRef} className="cv-map-me" style={{ display: "none" }}>

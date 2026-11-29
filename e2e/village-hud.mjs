@@ -31,11 +31,16 @@ const bgm = (p) =>
     return b ? { paused: !!e?.paused, level: b.level(), enabled: b.isEnabled() } : null;
   });
 
-/** Screenshot -> counts of strongly red / yellow pixels inside a square of half-size r (screen px) around (cx, cy). */
-async function colourCount(p, cx, cy, r) {
+/**
+ * Screenshot -> counts of red / yellow pixels inside a square of half-size r (screen px) around (cx, cy), leaving out the `skip`
+ * rects (screen px: the "내 위치" tag, itself red with a yellow border, would count as a marker that never blinks). Colours are
+ * judged by hue, not by raw brightness: the rich tier's post chain tone-maps the whole frame, the marker included, so its #ff2d46
+ * disc reads about (198, 11, 43) and its #ffe14a ring about (196, 171, 32) by day.
+ */
+async function colourCount(p, cx, cy, r, skip = []) {
   const b64 = (await p.page.screenshot()).toString("base64");
   return p.page.evaluate(
-    async ([b64, cx, cy, r]) => {
+    async ([b64, cx, cy, r, skip]) => {
       const img = new Image();
       img.src = "data:image/png;base64," + b64;
       await img.decode();
@@ -45,17 +50,23 @@ async function colourCount(p, cx, cy, r) {
       const g = c.getContext("2d");
       g.drawImage(img, 0, 0);
       const k = img.width / innerWidth;
-      const d = g.getImageData(Math.max(0, (cx - r) * k), Math.max(0, (cy - r) * k), 2 * r * k, 2 * r * k).data;
+      const x0 = Math.max(0, Math.round((cx - r) * k));
+      const y0 = Math.max(0, Math.round((cy - r) * k));
+      const w = Math.round(2 * r * k);
+      const d = g.getImageData(x0, y0, w, w).data;
       let red = 0;
       let yellow = 0;
       for (let i = 0; i < d.length; i += 4) {
+        const px = x0 + ((i / 4) % w);
+        const py = y0 + Math.floor(i / 4 / w);
+        if (skip.some((s) => px >= s.x * k && px < (s.x + s.width) * k && py >= s.y * k && py < (s.y + s.height) * k)) continue;
         const [R, G, B] = [d[i], d[i + 1], d[i + 2]];
-        if (R > 200 && G < 150 && B < 160 && R - G > 90) red++;
-        else if (R > 220 && G > 190 && B < 130) yellow++;
+        if (R > 150 && R - G > 100 && R - B > 80) red++;
+        else if (R > 170 && G > 140 && B < 90 && R - B > 100) yellow++;
       }
       return { red: Math.round(red / (k * k)), yellow: Math.round(yellow / (k * k)) };
     },
-    [b64, cx, cy, r],
+    [b64, cx, cy, r, skip],
   );
 }
 
@@ -188,7 +199,8 @@ async function menuAudit(p, label) {
   await run.shot(p, `${label}-menu-top.png`);
   const rows = await p.page.locator(".cv-menu-label").allTextContents();
   console.log("   menu rows:", rows.join(" | "));
-  run.check(`${label} 메뉴에 "소리" 칸 (소리 켜기, 배경음악, 음악 크기)`, ["소리 켜기", "배경음악", "음악 크기"].every((t) => rows.some((r) => r.includes(t))), rows);
+  // the slider is "소리 크기" since 2026-11-27 (owner: it also sets the fountain, falls and rides, not only the music)
+  run.check(`${label} 메뉴에 "소리" 칸 (소리 켜기, 배경음악, 소리 크기)`, ["소리 켜기", "배경음악", "소리 크기"].every((t) => rows.some((r) => r.includes(t))), rows);
   run.check(
     `${label} 터치 전용 항목(버튼 크기, 왼손잡이)은 ${touch ? "폰에서 보임" : "PC에서 숨김"}`,
     touch ? rows.includes("버튼 크기") && rows.includes("왼손잡이 모드") : !rows.includes("버튼 크기") && !rows.includes("왼손잡이 모드"),
@@ -213,8 +225,9 @@ async function menuAudit(p, label) {
   await tap(p, sw(p, "cv-menu-music"));
   b = await bgm(p);
   run.check(
-    `${label} 배경음악 끄기: 저장 0, 멈춤, 음악 크기 막대 잠김`,
-    !(await checked(sw(p, "cv-menu-music"))) && (await store(p, "cv-village-bgm")) === "0" && b.paused && (await p.page.locator("#cv-menu-music-volume").isDisabled()),
+    // the 소리 크기 slider stays usable with 배경음악 off: it also sets the fountain, falls and rides (owner 2026-11-27, see e2e/menu-audit.mjs)
+    `${label} 배경음악 끄기: 스위치 꺼짐, 저장 0, 음악 멈춤, 소리 크기 막대는 그대로 쓸 수 있음`,
+    !(await checked(sw(p, "cv-menu-music"))) && (await store(p, "cv-village-bgm")) === "0" && b.paused && !b.enabled && !(await p.page.locator("#cv-menu-music-volume").isDisabled()),
     b,
   );
   await tap(p, sw(p, "cv-menu-music"));
@@ -224,16 +237,16 @@ async function menuAudit(p, label) {
   await setRange(p, "cv-menu-music-volume", 0.5);
   b = await bgm(p);
   run.check(
-    `${label} 음악 크기 50%: 소리 0.35→0.175, 저장 0.5, 표시 50%`,
+    `${label} 소리 크기 50%: 소리 0.35→0.175, 저장 0.5, 표시 50%`,
     Math.abs(b.level - 0.175) < 0.02 && (await store(p, "cv-music-volume")) === "0.5" && (await p.page.locator("#cv-menu-music-volume ~ .cv-menu-value").textContent()) === "50%",
     b,
   );
   await setRange(p, "cv-menu-music-volume", 0);
   b = await bgm(p);
-  run.check(`${label} 음악 크기 0%: 들리지 않음`, b.level < 0.01, b);
+  run.check(`${label} 소리 크기 0%: 들리지 않음`, b.level < 0.01, b);
   await setRange(p, "cv-menu-music-volume", 1);
   b = await bgm(p);
-  run.check(`${label} 음악 크기 100%: 원래대로 0.35`, Math.abs(b.level - 0.35) < 0.03, b);
+  run.check(`${label} 소리 크기 100%: 원래대로 0.35`, Math.abs(b.level - 0.35) < 0.03, b);
   run.check(`${label} 화면에 ♪ 버튼이나 소리 켜기/끄기 버튼이 없음`, (await p.page.locator('[aria-label="배경음악 켜기/끄기"], [aria-label="소리 켜기/끄기"]').count()) === 0);
 
   // ── 설정 ──
@@ -401,7 +414,7 @@ async function mapCheck(p, label) {
   const heading = await p.page.evaluate(() => Number(document.querySelector(".cv-compass").dataset.heading));
   const samples = [];
   for (let i = 0; i < 8; i++) {
-    samples.push(await colourCount(p, at.x, at.y, 46));
+    samples.push(await colourCount(p, at.x, at.y, 46, tag ? [tag] : []));
     await sleep(110);
   }
   const reds = samples.map((s) => s.red);
