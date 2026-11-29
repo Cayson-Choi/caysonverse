@@ -64,6 +64,8 @@ export interface NametagView {
   typing: boolean;
   /** Stacking lift applied to the tag (m). */
   liftM: number;
+  /** Sideways stacking shift applied to the tag (m along the camera's right). */
+  shiftM: number;
   /** Height (m above the avatar) of the tag's top edge. */
   tagTopM: number;
   /** Height (m above the avatar) of the bottom edge of the avatar's speech bubble. */
@@ -225,6 +227,7 @@ export function installDebugHook(
         highlight: t.highlight,
         typing: t.typing,
         liftM: t.liftM,
+        shiftM: t.shiftM,
         tagTopM: t.tagTopM,
         bubbleM: t.bubbleM,
         textPx: t.textPx,

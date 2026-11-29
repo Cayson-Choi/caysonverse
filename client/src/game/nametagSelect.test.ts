@@ -5,6 +5,7 @@ import {
   roundRobinIndices,
   selectNametags,
   type NametagCandidate,
+  type TagOffset,
   type TagRect,
 } from "./nametagSelect";
 
@@ -93,40 +94,118 @@ describe("declutter", () => {
   const a: TagRect = { id: "a", x: 100, y: 100, w: 80, h: 20, dist: 5 };
   const b: TagRect = { ...a, id: "b", x: 110, dist: 6 };
   const c: TagRect = { ...a, id: "c", x: 105, dist: 7 };
+  const lifts = (m: Map<string, TagOffset>) => new Map([...m].map(([id, o]) => [id, o.lift]));
+  /** Boxes after the moves, to check that nothing overlaps and the gaps. */
+  const placedOf = (rs: TagRect[], m: Map<string, TagOffset>) =>
+    rs.map((r) => ({ ...r, x: r.x + m.get(r.id)!.shift, y: r.y - m.get(r.id)!.lift }));
+  const gapBetween = (p: TagRect, q: TagRect) =>
+    Math.max(Math.abs(p.x - q.x) - (p.w + q.w) / 2, Math.abs(p.y - q.y) - (p.h + q.h) / 2);
 
   it("separate tags stay put; the farther of two overlapping lifts by h + gap; a third stacks above both", () => {
-    const l = declutter([c, b, a]);
+    const l = lifts(declutter([c, b, a]));
     expect(l.get("a")).toBe(0);
     expect(l.get("b")).toBe(22);
     expect(l.get("c")).toBe(44);
   });
 
-  it("tags that do not overlap are never lifted", () => {
+  it("tags that do not overlap are never moved", () => {
     const apartX: TagRect = { ...a, id: "x", x: 300 }; // 200 px to the right
     const apartY: TagRect = { ...a, id: "y", y: 160 }; // 60 px lower
-    const l = declutter([a, apartX, apartY]);
-    expect([l.get("a"), l.get("x"), l.get("y")]).toEqual([0, 0, 0]);
+    const m = declutter([a, apartX, apartY]);
+    for (const id of ["a", "x", "y"]) expect(m.get(id)).toEqual({ lift: 0, shift: 0 });
   });
 
   it("the nearer tag keeps its place whatever order the rects arrive in", () => {
     const forward = declutter([a, b]);
     const backward = declutter([b, a]);
-    expect(forward.get("a")).toBe(0);
-    expect(backward.get("a")).toBe(0);
-    expect(backward.get("b")).toBe(22);
+    expect(forward.get("a")).toEqual({ lift: 0, shift: 0 });
+    expect(backward.get("a")).toEqual({ lift: 0, shift: 0 });
+    expect(backward.get("b")!.lift).toBe(22);
   });
 
   it("a lifted tag clears its neighbour by the gap, and touching tags count as overlapping", () => {
-    // b needs 22 = h (20) + gap (2): lifted once it sits exactly gapPx clear of a.
-    expect(declutter([a, b], 3, 2).get("b")).toBe(22);
-    // With a bigger gap the step grows with it.
-    expect(declutter([a, b], 3, 6).get("b")).toBe(26);
-    // A tag exactly adjacent (no gap) still counts as touching → it moves.
+    expect(declutter([a, b], 3, 2).get("b")!.lift).toBe(22);
+    expect(declutter([a, b], 3, 6).get("b")!.lift).toBe(26);
+    // exactly adjacent (no gap) still counts as touching: one of the two moves (the upper one, a, by the gap)
     const flush: TagRect = { ...a, id: "f", y: 120, dist: 6 };
-    expect(declutter([a, flush], 3, 2).get("f")).toBeGreaterThan(0);
+    const m = declutter([a, flush], 3, 2);
+    expect(m.get("f")).toEqual({ lift: 0, shift: 0 });
+    expect(m.get("a")!.lift).toBeCloseTo(2, 9);
   });
 
-  it("gives up after maxSteps lifts (bounded work)", () => {
+  // owner 2026-11-30: "특정 각도에서 보면 안내원 이름표가 위로 많이 올라가 있는 경우가 있다" — the guide's tag rested a few px above the
+  // player's (he stood a little behind), overlapped it by a few px, and stepped up a WHOLE tag height + gap: far above his hat.
+  it("a tag that rests partly above the other lifts only by the overlap + gap, ending touching it", () => {
+    const near: TagRect = { id: "self", x: 195, y: 399, w: 46, h: 19, dist: 9 };
+    const guide: TagRect = { id: "guide", x: 182, y: 345, w: 49, h: 19, dist: 10 }; // its bottom 14 px into the other's top...
+    guide.y = near.y - 19 + 6; // ...rests 13 px higher: 6 px of overlap
+    const m = declutter([near, guide]);
+    expect(m.get("self")).toEqual({ lift: 0, shift: 0 });
+    expect(m.get("guide")!.lift).toBeCloseTo(6 + DECLUTTER.gapPx, 9); // the old full step was 21
+    const [p, q] = placedOf([near, guide], m);
+    expect(gapBetween(p, q)).toBeCloseTo(DECLUTTER.gapPx, 9);
+  });
+
+  it("the same holds the other way round: the PLAYER's own tag is the farther one", () => {
+    const guide: TagRect = { id: "guide", x: 210, y: 405, w: 49, h: 19, dist: 9 };
+    const self: TagRect = { id: "self", x: 195, y: 405 - 19 + 9, w: 46, h: 19, dist: 10 };
+    const m = declutter([self, guide]);
+    expect(m.get("guide")).toEqual({ lift: 0, shift: 0 });
+    expect(m.get("self")!.lift).toBeCloseTo(9 + DECLUTTER.gapPx, 9); // rests 10 px higher: 9 px of overlap
+  });
+
+  it("a farther tag resting LOWER than the nearer one does not climb through it: the upper (nearer) one moves up a little", () => {
+    const low: TagRect = { ...a, id: "low", y: a.y + 12, dist: 6 }; // farther, but 12 px lower on screen
+    const m = declutter([a, low]);
+    expect(m.get("low")).toEqual({ lift: 0, shift: 0 });
+    expect(m.get("a")!.lift).toBeCloseTo(8 + DECLUTTER.gapPx, 9); // not 12 + 20 + 2
+  });
+
+  it("never moves a tag more than one tag height + gap to clear one other tag, even standing in exactly the same spot", () => {
+    for (let dy = -30; dy <= 30; dy += 3) {
+      for (let dx = -60; dx <= 60; dx += 7) {
+        const r: TagRect = { ...a, id: "r", x: a.x + dx, y: a.y + dy, dist: 6 };
+        const all = declutter([a, r]);
+        const moved = [...all.values()].filter((o) => o.lift > 0 || o.shift !== 0);
+        expect(moved.length).toBeLessThanOrEqual(1); // one of the two moves, the other stays
+        for (const o of all.values()) {
+          expect(o.lift).toBeLessThanOrEqual(a.h + DECLUTTER.gapPx + 1e-9);
+          expect(Math.abs(o.shift)).toBeLessThanOrEqual(DECLUTTER.maxShiftFrac * r.w + 1e-9);
+        }
+        const [p, q] = placedOf([a, r], all);
+        expect(gapBetween(p, q)).toBeGreaterThanOrEqual(DECLUTTER.gapPx - 1e-9); // clear...
+        if (moved.length) expect(gapBetween(p, q)).toBeCloseTo(DECLUTTER.gapPx, 9); // ...and touching
+      }
+    }
+  });
+
+  it("only overlapping the other's edge, a tag steps a little sideways instead of up (and stays over its head)", () => {
+    const edge: TagRect = { ...a, id: "e", x: a.x + 72, dist: 6 }; // 8 px overlap of 80-wide tags
+    const m = declutter([a, edge]).get("e")!;
+    expect(m.lift).toBe(0);
+    expect(m.shift).toBeCloseTo(8 + DECLUTTER.gapPx, 9); // to the right, away from the other
+    const left: TagRect = { ...a, id: "l", x: a.x - 70, dist: 6 };
+    expect(declutter([a, left]).get("l")!.shift).toBeCloseTo(-(10 + DECLUTTER.gapPx), 9);
+    // a big horizontal overlap with a small vertical one goes up, not far sideways
+    const above: TagRect = { ...a, id: "u", x: a.x + 20, y: a.y - 16, dist: 6 };
+    const u = declutter([a, above]).get("u")!;
+    expect(u.shift).toBe(0);
+    expect(u.lift).toBeCloseTo(4 + DECLUTTER.gapPx, 9);
+    // with sideways moves off, it lifts
+    expect(declutter([a, edge], 3, 2, 0).get("e")).toEqual({ lift: 22, shift: 0 });
+  });
+
+  it("a sideways step that would land on a third tag lifts instead", () => {
+    const blocker: TagRect = { ...a, id: "k", x: a.x + 160, dist: 5.5 };
+    const edge: TagRect = { ...a, id: "e", x: a.x + 72, dist: 6 };
+    const m = declutter([a, blocker, edge]);
+    const rs = placedOf([a, blocker, edge], m);
+    for (let i = 0; i < rs.length; i++)
+      for (let j = i + 1; j < rs.length; j++) expect(gapBetween(rs[i], rs[j])).toBeGreaterThanOrEqual(DECLUTTER.gapPx - 1e-9);
+    expect(m.get("e")!.lift).toBeGreaterThan(0);
+  });
+
+  it("gives up after maxSteps moves (bounded work)", () => {
     const pile: TagRect[] = Array.from({ length: 12 }, (_, i) => ({
       id: `t${String(i).padStart(2, "0")}`,
       x: 100,
@@ -135,15 +214,14 @@ describe("declutter", () => {
       h: 20,
       dist: 5 + i,
     }));
-    const l = declutter(pile);
+    const l = lifts(declutter(pile));
     const maxLift = DECLUTTER.maxSteps * (20 + DECLUTTER.gapPx);
     for (const lift of l.values()) expect(lift).toBeLessThanOrEqual(maxLift);
     expect(l.get("t00")).toBe(0);
-    expect(l.get("t03")).toBe(maxLift); // the 4th tag in the pile has used up its 3 steps
-    expect(l.get("t11")).toBe(maxLift); // …and every later one stops there too
-    // A tighter bound is honoured as given.
-    expect(declutter(pile, 1).get("t11")).toBe(22);
-    expect(declutter(pile, 0).get("t11")).toBe(0);
+    expect(l.get("t03")).toBe(maxLift);
+    expect(l.get("t11")).toBe(maxLift);
+    expect(lifts(declutter(pile, 1)).get("t11")).toBe(22);
+    expect(lifts(declutter(pile, 0)).get("t11")).toBe(0);
   });
 
   it("handles an empty list", () => {

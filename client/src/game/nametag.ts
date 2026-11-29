@@ -58,6 +58,8 @@ export interface Nametag {
   setOpacity(opacity: number): void;
   /** Lift the tag by `offsetM` above its resting height (the one it was created with + offset). */
   setOffsetY(offsetM: number): void;
+  /** Move the tag sideways by (x, z) m in its parent's frame from its rest spot (overlap stacking; 0, 0 = at rest). */
+  setOffsetXZ(x: number, z: number): void;
   /** Blue highlight border (somebody just spoke). */
   setHighlight(on: boolean): void;
   /** A trailing " …" (the player is typing a chat line). */
@@ -350,6 +352,10 @@ export function createNametag(
     },
     setOffsetY(offsetM) {
       sprite.position.y = restHeightM + offsetM;
+    },
+    setOffsetXZ(x, z) {
+      sprite.position.x = x;
+      sprite.position.z = z;
     },
     setHighlight(on) {
       if (on === highlight) return;

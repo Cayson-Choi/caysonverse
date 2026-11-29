@@ -379,8 +379,11 @@ export const NAMETAG_OCCLUSION_PER_FRAME = 8;
 export const NAMETAG_OCCLUDED_OPACITY = 0.35;
 /** How long a tag's blue highlight border stays after its owner speaks. */
 export const NAMETAG_HIGHLIGHT_MS = 1000;
-/** Overlap stacking: each tag lifts at most maxSteps times, (its height + gapPx) screen px each. */
-export const DECLUTTER = { maxSteps: 3, gapPx: 2 } as const;
+/**
+ * Overlap stacking (nametagSelect.declutter): a farther tag moves at most maxSteps times, each time just enough to clear the
+ * tags it overlaps by gapPx screen px — up, or sideways by at most maxShiftFrac of its width (so it stays over its own head).
+ */
+export const DECLUTTER = { maxSteps: 3, gapPx: 2, maxShiftFrac: 0.3 } as const;
 /**
  * How fast a tag's lift chases its stacking target, per second (exponential
  * smoothing): a stack settles in about a quarter of a second instead of snapping

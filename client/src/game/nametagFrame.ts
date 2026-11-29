@@ -91,6 +91,8 @@ interface TagState extends NametagProbe {
   entry: LabelEntry;
   /** Stacking lift the last layout asked for, in screen px (`liftM`, from the probe, is the lift applied). */
   liftPx: number;
+  /** Sideways stacking shift the last layout asked for, in screen px (+ = right; `shiftM` is the one applied). */
+  shiftPx: number;
   /** `bubbleRegistry` seq last seen while the tag was visible (-1 = none). */
   seenSeq: number;
   /** Wall-clock ms until which the highlight border shows. */
@@ -135,6 +137,7 @@ export function createNametagFrame(): NametagFrame {
 
   // Scratch — created once, rewritten in place.
   const projScreen = new Matrix4();
+  const invParent = new Matrix4();
   const world = new Vector3();
   const ndc = { x: 0, y: 0 };
   const rrIndices: number[] = [];
@@ -188,6 +191,28 @@ export function createNametagFrame(): NametagFrame {
     wz = m[2] * p.x + m[6] * p.y + m[10] * p.z + m[14];
   }
 
+  /**
+   * Put the tag `m` metres along the camera's right axis (`view`: its matrixWorld.elements, column 0 = right) from its rest
+   * spot, in the tag's parent's frame (an avatar group, turned with the avatar): the camera's right as a direction in the
+   * parent, flattened to the parent's X–Z (the lift stays setOffsetY's).
+   */
+  function shiftSideways(tag: LabelEntry["tag"], m: number, view: ArrayLike<number>): void {
+    const sprite = tag.sprite;
+    const parent = sprite.parent;
+    let lx = view[0] * m;
+    let lz = view[2] * m;
+    if (parent) {
+      // a direction (no translation), kept at its length: through the inverse of the parent's world matrix
+      const e = invParent.copy(parent.matrixWorld).invert().elements;
+      const vx = view[0] * m;
+      const vy = view[1] * m;
+      const vz = view[2] * m;
+      lx = e[0] * vx + e[4] * vy + e[8] * vz;
+      lz = e[2] * vx + e[6] * vy + e[10] * vz;
+    }
+    tag.setOffsetXZ(lx, lz);
+  }
+
   /** Head position and camera distance of one label, once per frame. */
   function refreshHead(s: TagState, camX: number, camY: number, camZ: number): void {
     anchorWorld(s.entry.anchor);
@@ -218,10 +243,12 @@ export function createNametagFrame(): NametagFrame {
           highlight: false,
           typing: false,
           liftM: 0,
+          shiftM: 0,
           tagTopM: restY,
           bubbleM: restY,
           textPx: 0,
           liftPx: 0,
+          shiftPx: 0,
           seenSeq: -1,
           highlightUntil: 0,
           anchorX: 0,
@@ -266,6 +293,7 @@ export function createNametagFrame(): NametagFrame {
       for (const s of states) {
         s.selected = false;
         s.liftPx = 0;
+        s.shiftPx = 0;
       }
       return;
     }
@@ -292,6 +320,7 @@ export function createNametagFrame(): NametagFrame {
     for (const s of states) {
       s.selected = chosen.has(s.entry.id);
       s.liftPx = 0;
+      s.shiftPx = 0;
       if (!s.selected) continue;
       if (!projectPoint(proj, s.anchorX, s.headY, s.anchorZ, Infinity, ndc)) continue;
       const depth = viewDepth(view, s.anchorX, s.headY, s.anchorZ);
@@ -313,9 +342,12 @@ export function createNametagFrame(): NametagFrame {
       r.dist = s.dist;
       rects.push(r);
     }
-    const lifts = declutter(rects);
+    const moves = declutter(rects);
     for (const s of states) {
-      if (s.selected) s.liftPx = lifts.get(s.entry.id) ?? 0;
+      if (!s.selected) continue;
+      const m = moves.get(s.entry.id);
+      s.liftPx = m ? m.lift : 0;
+      s.shiftPx = m ? m.shift : 0;
     }
   }
 
@@ -379,12 +411,12 @@ export function createNametagFrame(): NametagFrame {
         // 3) Awake tags: opacity, lift, size, typing, highlight, bubble anchor.
         for (let i = 0; i < n; i++) {
           const s = states[i];
-          if (!(s.selected || s.opacity > 0 || s.liftM !== 0 || s.bubbleFrame === frameNo)) continue;
+          if (!(s.selected || s.opacity > 0 || s.liftM !== 0 || s.shiftM !== 0 || s.bubbleFrame === frameNo)) continue;
           if (s.headFrame !== frameNo) refreshHead(s, camX, camY, camZ);
           const entry = s.entry;
           const tag = entry.tag;
 
-          if (!s.selected && s.opacity === 0 && s.liftM === 0) {
+          if (!s.selected && s.opacity === 0 && s.liftM === 0 && s.shiftM === 0) {
             // Awake only because its owner's speech bubble is up: the tag stays hidden and at rest,
             // so just keep the bubble's anchor where it would be.
             const depth = viewDepth(view, s.anchorX, s.anchorY + tag.sprite.position.y, s.anchorZ);
@@ -406,14 +438,21 @@ export function createNametagFrame(): NametagFrame {
 
           // The stacking target is in screen px: a metre of height spans px-per-metre × the camera's
           // up-axis world-Y (view[5], cos(pitch)) of them, so a camera looking down needs more metres.
+          // The sideways shift is along the camera's right axis, a metre of which spans px-per-metre px.
           let liftTarget = 0;
-          if (s.liftPx > 0) {
+          let shiftTarget = 0;
+          if (s.liftPx > 0 || s.shiftPx !== 0) {
             const ppm = pixelsPerMetre(viewDepth(view, s.anchorX, s.headY, s.anchorZ), fov, heightPx);
-            liftTarget = liftMetres(s.liftPx, ppm, view[5]);
+            if (s.liftPx > 0) liftTarget = liftMetres(s.liftPx, ppm, view[5]);
+            if (s.shiftPx !== 0 && ppm > 0) shiftTarget = s.shiftPx / ppm;
           }
           s.liftM = smoothToward(s.liftM, liftTarget, dt, NAMETAG_LIFT_RATE);
           if (liftTarget === 0 && s.liftM < LIFT_REST_M && s.liftM > -LIFT_REST_M) s.liftM = 0;
           tag.setOffsetY(s.liftM);
+          const shiftBefore = s.shiftM;
+          s.shiftM = smoothToward(s.shiftM, shiftTarget, dt, NAMETAG_LIFT_RATE);
+          if (shiftTarget === 0 && s.shiftM < LIFT_REST_M && s.shiftM > -LIFT_REST_M) s.shiftM = 0;
+          if (s.shiftM !== 0 || shiftBefore !== 0) shiftSideways(tag, s.shiftM, view);
 
           // Size from the depth at the tag's actual height (anchor + sprite.position.y).
           const depth = viewDepth(view, s.anchorX, s.anchorY + tag.sprite.position.y, s.anchorZ);

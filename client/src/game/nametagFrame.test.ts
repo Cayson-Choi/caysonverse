@@ -88,6 +88,10 @@ function fakeTag(aspect = 3, restY = NAMETAG_HEIGHT): FakeTag {
       tag.offsetM = o;
       sprite.position.y = restY + o;
     },
+    setOffsetXZ(x, z) {
+      sprite.position.x = x;
+      sprite.position.z = z;
+    },
     setHighlight(on) {
       tag.calls.highlight++;
       tag.highlight = on;
@@ -465,7 +469,7 @@ describe("stacking under a pitched camera", () => {
     return (0.5 - p.y / 2) * H;
   }
 
-  it("lifts the farther tag by its stacking step in SCREEN px even when the camera looks steeply down", () => {
+  it("lifts the farther tag by exactly its overlap in SCREEN px, ending gapPx above the nearer, even when the camera looks steeply down", () => {
     // 59 degrees down from 12 m up: the camera's up axis has world-Y of only ~0.5, so a lift
     // computed as px / pixelsPerMetre would move the tag half as far on screen as asked.
     cam.position.set(8, 12, 8);
@@ -473,20 +477,20 @@ describe("stacking under a pitched camera", () => {
     cam.updateMatrixWorld();
     expect(cam.matrixWorld.elements[5]).toBeLessThan(0.6);
 
-    addAvatar("nearer", 8, 2);
+    const nearer = addAvatar("nearer", 8, 2);
     const farther = addAvatar("farther", 8.1, 1.6);
     run(120);
-    expect(farther.tag.offsetM).toBeGreaterThan(0.05);
+    expect(farther.tag.offsetM).toBeGreaterThan(0.01);
+    expect(nearer.tag.offsetM).toBe(0);
 
     const e = cam.matrixWorld.elements;
-    const depth = viewDepth(e, 8.1, NAMETAG_HEIGHT + farther.tag.offsetM, 1.6);
-    const ppm = pixelsPerMetre(depth, FOV_RAD, H);
-    const tagPx = farther.tag.sprite.scale.y * ppm;
-    const shiftPx =
-      screenY(cam, 8.1, NAMETAG_HEIGHT, 1.6) - screenY(cam, 8.1, NAMETAG_HEIGHT + farther.tag.offsetM, 1.6);
-    const steps = shiftPx / (tagPx + DECLUTTER.gapPx);
-    expect(Math.abs(steps - Math.round(steps)), `steps ${steps}`).toBeLessThan(0.12);
-    expect(Math.round(steps)).toBeGreaterThanOrEqual(1);
+    const halfPx = (a: typeof nearer, x: number, z: number) =>
+      (a.tag.sprite.scale.y * pixelsPerMetre(viewDepth(e, x, a.tag.sprite.position.y, z), FOV_RAD, H)) / 2;
+    const nearTop = screenY(cam, 8, NAMETAG_HEIGHT, 2) - halfPx(nearer, 8, 2);
+    const farBottom = screenY(cam, 8.1, NAMETAG_HEIGHT + farther.tag.offsetM, 1.6) + halfPx(farther, 8.1, 1.6);
+    // touching: the stacking gap between them, not a whole tag height more
+    expect(nearTop - farBottom).toBeGreaterThan(DECLUTTER.gapPx - 0.6);
+    expect(nearTop - farBottom).toBeLessThan(DECLUTTER.gapPx + 0.6);
   });
 });
 
@@ -728,7 +732,7 @@ describe("dormant tags", () => {
     expect(far.tag.opacity).toBeCloseTo(1, 5);
     expect(far.tag.calls.opacity).toBeGreaterThan(10);
     setNametagMode("off");
-    run(60);
+    run(80); // its stacking lift (in a 30-tag grid it may be several moves high) eases back to rest
     expect(far.tag.sprite.visible).toBe(false);
     resetCalls(far.tag);
     run(20);

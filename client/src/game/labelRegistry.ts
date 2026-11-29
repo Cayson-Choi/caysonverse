@@ -85,6 +85,8 @@ export interface NametagProbe {
   typing: boolean;
   /** Stacking lift applied to the tag (m above its resting height). */
   liftM: number;
+  /** Sideways stacking shift applied to the tag (m along the camera's right; + = right). */
+  shiftM: number;
   /** Height (m above the avatar's group) of the tag's top edge. */
   tagTopM: number;
   /** Height (m above the avatar's group) of the bottom edge of the avatar's speech bubble. */
