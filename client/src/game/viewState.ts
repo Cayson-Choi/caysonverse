@@ -52,6 +52,8 @@ export interface ViewState {
   ovHeight: number;
   /** The map's + / − glide: the height (m) ovHeight eases toward (CameraRig), or null. The wheel or a pinch drops it. */
   ovZoomGoal: number | null;
+  /** The + / − buttons centre the map on the player: "glide" with the height glide, "snap" at once (the tests' hook), or null. */
+  ovFollow: "glide" | "snap" | null;
   /** The whole-map fit height (m) for this viewport (CameraRig writes it every frame): zoom step 0. 0 until the first frame. */
   ovFit: number;
   /** The closest zoom height (m) for this viewport (CameraRig, overview.ts overviewMinHeight): the last zoom step. */
@@ -87,6 +89,7 @@ export const viewState: ViewState = {
   ovCenterZ: 0,
   ovHeight: 0,
   ovZoomGoal: null,
+  ovFollow: null,
   ovFit: 0,
   ovMin: 15,
   ovFocus: null,
@@ -316,6 +319,7 @@ export function resetViewMode(): void {
   viewState.ovCenterZ = 0;
   viewState.ovHeight = 0;
   viewState.ovZoomGoal = null;
+  viewState.ovFollow = null;
   viewState.ovFit = 0;
   viewState.ovMin = 15;
   viewState.ovFocus = null;

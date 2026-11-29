@@ -32,7 +32,7 @@ import {
   zoomAboutPoint,
   OV_FOCUS_HEIGHT,
 } from "./overview";
-import { glideHeight, ovGesture, pinchHeight, wheelHeight } from "./overviewZoom";
+import { glideCenter, glideHeight, ovGesture, pinchHeight, wheelHeight, zoomFollowCenter } from "./overviewZoom";
 import { onHotkey } from "./hotkeys";
 import { isUiCaptured } from "./uiCapture";
 import { consumeSuppressedWorldPointer } from "./worldPointerGuard";
@@ -826,6 +826,7 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
           if (viewState.mode === "ov") {
             // the map follows the fingers (fingers together → higher); the + / − glide gives way to it
             viewState.ovZoomGoal = null;
+            viewState.ovFollow = null;
             const h1 = clampOverviewHeight(pinchHeight(viewState.ovHeight, pinchPrev, curr), fitHeight.current, viewState.ovMin);
             // about the point between the fingers (the ground there stays between them)
             let mx = 0;
@@ -859,6 +860,7 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
         const fovRad = (cam.fov * Math.PI) / 180;
         const vpH = gl.domElement.clientHeight || 1;
         const pan = overviewPanDelta(dx, dy, viewState.ovHeight, fovRad, vpH);
+        if (dx || dy) viewState.ovFollow = null; // the player drags the map: the buttons' centring gives way
         const c = clampOverviewCenter(
           viewState.ovCenterX + pan.dx,
           viewState.ovCenterZ + pan.dz,
@@ -1024,6 +1026,7 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
       // height; the + / − glide gives way to it.
       if (viewState.mode === "ov") {
         viewState.ovZoomGoal = null;
+        viewState.ovFollow = null;
         // about the cursor (the ground under it stays under it)
         zoomOverviewAbout(clampOverviewHeight(wheelHeight(viewState.ovHeight, e.deltaY), fitHeight.current, viewState.ovMin), e.clientX, e.clientY);
         return;
@@ -1224,6 +1227,7 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
       viewState.ovCenterZ = (mapBounds.minZ + mapBounds.maxZ) / 2;
       viewState.ovHeight = fitHeight.current;
       viewState.ovZoomGoal = null;
+      viewState.ovFollow = null;
     }
     // A place to show (the guide's "지도에서 보기", viewState.showOnMap): centre on it, zoomed in to a part of the map. Read on
     // any overview frame, so an open map is re-framed too; dropped once applied (MapPlaces opens the card of `ovPick`).
@@ -1236,12 +1240,30 @@ export function CameraRig({ map, pose, orbit, seat, fogRange, far: baseFar = CAM
       viewState.ovFocus = null;
     }
     viewState.ovFit = fitHeight.current;
-    // the map's + / − buttons (MapZoomControls): a short glide to the step they chose
+    // the map's + / − buttons (MapZoomControls): a short glide to the step they chose, the view gliding onto the player meanwhile
+    // (a car navigation keeps the car in view; a player outside the map: the screen's centre stays put)
+    if (viewState.mode === "ov" && viewState.ovFollow) {
+      const f = zoomFollowCenter(pose.x, pose.z, mapBounds);
+      const goal = f ? clampOverviewCenter(f.x, f.z, mapBounds) : null;
+      if (!goal) viewState.ovFollow = null;
+      else if (viewState.ovFollow === "snap" || viewState.ovZoomGoal === null) {
+        viewState.ovCenterX = goal.x;
+        viewState.ovCenterZ = goal.z;
+        viewState.ovFollow = null;
+      } else {
+        const c = glideCenter(viewState.ovCenterX, viewState.ovCenterZ, goal, delta);
+        viewState.ovCenterX = c.x;
+        viewState.ovCenterZ = c.z;
+      }
+    }
     if (viewState.mode === "ov" && viewState.ovZoomGoal !== null && viewState.ovHeight > 0) {
       const g = glideHeight(viewState.ovHeight, clampOverviewHeight(viewState.ovZoomGoal, fitHeight.current, viewState.ovMin), delta);
       viewState.ovHeight = g.height;
       if (g.done) viewState.ovZoomGoal = null;
-    } else if (viewState.mode !== "ov") viewState.ovZoomGoal = null;
+    } else if (viewState.mode !== "ov") {
+      viewState.ovZoomGoal = null;
+      viewState.ovFollow = null;
+    }
     lastFrameMode.current = viewState.mode;
 
     // ── Third-person pose ── the follow rig's (followRig.ts): the player's orbit, read and never written, shaped for

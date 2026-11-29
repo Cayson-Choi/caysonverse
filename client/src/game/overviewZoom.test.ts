@@ -99,3 +99,31 @@ describe("the scale readout: a round distance like a navigation's, its bar as lo
     expect(scaleText(1500)).toBe("1.5 km");
   });
 });
+
+describe("+ / − keep the player in view (owner review 2026-11-29: like a car navigation)", () => {
+  it("zoomFollowCenter: the player when inside the map, else null (the screen's centre stays)", async () => {
+    const { zoomFollowCenter } = await import("./overviewZoom");
+    const b = { minX: -100, maxX: 100, minZ: -80, maxZ: 120 };
+    expect(zoomFollowCenter(-20, 5, b)).toEqual({ x: -20, z: 5 });
+    expect(zoomFollowCenter(-150, 5, b)).toBeNull();
+    expect(zoomFollowCenter(0, 130, b)).toBeNull();
+    expect(zoomFollowCenter(NaN, 0, b)).toBeNull();
+  });
+  it("glideCenter arrives with the height glide (same pace): the marker ends at the screen centre", async () => {
+    const { glideCenter } = await import("./overviewZoom");
+    let c = { x: 0, z: 0 };
+    let h = 190;
+    let done = false;
+    for (let i = 0; i < 120 && !done; i++) {
+      c = glideCenter(c.x, c.z, { x: -30, z: 12 }, 1 / 60);
+      const g = glideHeight(h, 114, 1 / 60);
+      h = g.height;
+      done = g.done;
+    }
+    expect(done).toBe(true);
+    expect(Math.hypot(c.x + 30, c.z - 12)).toBeLessThan(0.5); // within half a metre when the height lands (CameraRig then snaps it)
+    const one = glideCenter(0, 0, { x: -30, z: 12 }, 1 / 60);
+    expect(one.x).toBeLessThan(0);
+    expect(one.x).toBeGreaterThan(-30);
+  });
+});

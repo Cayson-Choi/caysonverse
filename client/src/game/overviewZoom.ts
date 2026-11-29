@@ -98,3 +98,22 @@ export function pinchHeight(height: number, prevSpreadPx: number, currSpreadPx: 
 export const ovGesture = { pinchAt: 0 };
 /** A lift this soon after a pinch is the pinch's, not a tap. */
 export const PINCH_TAP_GUARD_MS = 400;
+
+/**
+ * Where the + / − buttons centre the map (owner review 2026-11-29: a car navigation keeps the car in view while it zooms): on the
+ * player, kept inside the map's bounds; null when the player is outside the map's area (then the screen's centre stays put).
+ */
+export function zoomFollowCenter(
+  px: number,
+  pz: number,
+  b: { minX: number; maxX: number; minZ: number; maxZ: number },
+): { x: number; z: number } | null {
+  if (!Number.isFinite(px) || !Number.isFinite(pz) || px < b.minX || px > b.maxX || pz < b.minZ || pz > b.maxZ) return null;
+  return { x: px, z: pz };
+}
+
+/** One frame of the centre's glide toward `goal`, at the height glide's pace (glideHeight): the two arrive together. */
+export function glideCenter(x: number, z: number, goal: { x: number; z: number }, dt: number): { x: number; z: number } {
+  const k = 1 - Math.exp(-Math.max(0, dt) * 9);
+  return { x: x + (goal.x - x) * k, z: z + (goal.z - z) * k };
+}

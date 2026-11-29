@@ -25,10 +25,15 @@ function goToStep(step: number, instant = false) {
   const fit = viewState.ovFit;
   if (!(fit > 0) || viewState.mode !== "ov") return;
   const h = stepHeight(step, fit, viewState.ovMin);
+  // centred on the player (CameraRig: glides with the height, or at once for the tests' hook)
   if (instant) {
     viewState.ovZoomGoal = null;
     viewState.ovHeight = h;
-  } else viewState.ovZoomGoal = h;
+    viewState.ovFollow = "snap";
+  } else {
+    viewState.ovZoomGoal = h;
+    viewState.ovFollow = "glide";
+  }
 }
 
 declare global {
