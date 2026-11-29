@@ -35,6 +35,7 @@ import {
   polylineDistance,
   smoothPolyline,
   walkUv,
+  THRESHOLD_TUCK,
 } from "./groundPaths";
 
 describe("lanes", () => {
@@ -396,11 +397,31 @@ describe("where the paths meet", () => {
     expect(j.corners).toHaveLength(2 * LANES.filter((x) => !x.start).length + 2 * Object.keys(tees).length);
   });
 
-  it("every corner is rounded (a kerb radius, its wedge paved), except house 8's walk's beside house 4's door step", () => {
-    const sharp = j.corners.filter((c) => !c.centre).map((c) => `${c.a}+${c.b} (${c.at.x.toFixed(1)}, ${c.at.z.toFixed(1)})`);
-    expect(sharp).toEqual(["walk_house_4+walk_house_8 (-33.6, 34.6)"]);
+  it("every corner is rounded (a kerb radius, its wedge paved); where two open ends meet (a walk leaving another at its door) they meet flush", () => {
+    // an unrounded corner is allowed only where no kerb stands off it: the nearest kerb run must end right there (house 8's walk
+    // once ran 25 cm past house 4's threshold: its kerb started behind the steps and came out of their side, a square grass notch)
+    const sharp = j.corners.filter((c) => !c.centre);
+    const runEnds = j.kerbs.flatMap((r) => (r.closed ? [] : [r.pts[0], r.pts[r.pts.length - 1]]));
+    for (const c of sharp) {
+      const near = Math.min(...runEnds.map((p) => Math.hypot(p.x - c.at.x, p.z - c.at.z)));
+      expect(near, `${c.a}+${c.b} (${c.at.x.toFixed(2)}, ${c.at.z.toFixed(2)})`).toBeLessThan(0.01);
+    }
     for (const c of j.corners.filter((x) => x.centre)) expect(c.r, `${c.a}+${c.b}`).toBeGreaterThanOrEqual(0.5);
-    expect(j.fills).toHaveLength(j.corners.length - 1);
+    expect(j.fills).toHaveLength(j.corners.length - sharp.length);
+  });
+
+  it("house 8's walk runs flush on house 4's threshold: its kerb comes out of the steps' side in line with the bottom tread", () => {
+    const { step, out } = houseSteps("house_4");
+    expect(out.z).toBe(-1); // the door faces -z: the bottom tread's front is z = step.z
+    const end = LANES.find((l) => l.id === "walk_house_4")!.end;
+    // house 8's kerb on house 4's side starts where its walk leaves house 4's (x -33.55), on the threshold line (within 1 mm)
+    const run = j.kerbs.find((r) => Math.abs(r.pts[0].x - (step.x - 1.15)) < 0.01 && Math.abs(r.pts[0].z - end.c) < 1e-3);
+    expect(run, "house 8's kerb starts on house 4's threshold").toBeDefined();
+    // along house 4's steps and bed it never sits more than the threshold's tuck behind the tread's front: no grass notch
+    for (const p of run!.pts.filter((q) => q.x > step.x - 4)) expect(p.z - step.z).toBeLessThanOrEqual(THRESHOLD_TUCK + 1e-3);
+    // the T's corner on the lawn side is rounded; on the steps' side the two open ends meet flush (no corner left to round)
+    const tee = j.corners.filter((c) => [c.a, c.b].sort().join("+") === "walk_house_4+walk_house_8");
+    expect(tee.filter((c) => c.centre).length).toBe(1);
   });
 
   it("no kerb stone stands on any paving (another walk's, a lane's, the sidewalk, a fillet's wedge)", () => {

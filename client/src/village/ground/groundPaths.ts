@@ -144,6 +144,19 @@ function sideStart(a: P2, b: P2, half: number, toward: P2): NonNullable<LaneSpec
   return { a: nx, b: nz, c: nx * a.x + nz * a.z + half - 0.05 };
 }
 
+/**
+ * A front walk that leaves a house's own walk sideways right at its steps and runs along that house's front (a door facing -z),
+ * its near side on `side` (z): its far side flush with that walk's end line (the threshold, tucked under the bottom tread), 0.1 mm
+ * beyond it so the two open ends meet clear of each other (no kerb starts behind the steps; no edge left to round where they meet).
+ * Its centre line (z) and width.
+ */
+function alongThreshold(id: string, side: number): { z: number; width: number } {
+  const { step, out } = houseSteps(id);
+  if (Math.abs(out.z + 1) > 1e-6) throw new Error(`alongThreshold: ${id}'s door does not face -z`);
+  const far = step.z + THRESHOLD_TUCK + 1e-4;
+  return { z: (far + side) / 2, width: far - side };
+}
+
 /** Where a straight piece of paving (a to b) crosses the line x = `x` (or z = `z`). */
 function onLeg(a: P2, b: P2, at: { x: number } | { z: number }): P2 {
   const t = "x" in at ? (at.x - a.x) / (b.x - a.x) : (at.z - a.z) / (b.z - a.z);
@@ -154,7 +167,17 @@ function onLeg(a: P2, b: P2, at: { x: number } | { z: number }): P2 {
  * A house's walk that leaves the side of a straight piece of paving (a to b, `half` m wide) where that crosses the line `at`, turns
  * at the `via` corners and runs on to its door.
  */
-function houseOffLeg(id: string, a: P2, b: P2, half: number, at: { x: number } | { z: number }, via: readonly P2[] = [], trim = 1, light: LaneSpec["light"] = "open"): LaneSpec {
+function houseOffLeg(
+  id: string,
+  a: P2,
+  b: P2,
+  half: number,
+  at: { x: number } | { z: number },
+  via: readonly P2[] = [],
+  trim = 1,
+  light: LaneSpec["light"] = "open",
+  width = HOUSE_WALK_WIDTH,
+): LaneSpec {
   const { step, out } = houseSteps(id);
   return {
     id: `walk_${id}`,
@@ -162,7 +185,7 @@ function houseOffLeg(id: string, a: P2, b: P2, half: number, at: { x: number } |
     trim,
     start: sideStart(a, b, half, via[0] ?? step),
     end: endAt(step, out),
-    width: HOUSE_WALK_WIDTH,
+    width,
     light,
   };
 }
@@ -210,8 +233,22 @@ export const LANES: readonly LaneSpec[] = [
   houseOffLeg("house_9", { x: -24.72, z: -16.99 }, { x: -35.2, z: -37 }, LANE_WIDTH / 2, { x: -31 }, [], 1, onLeg({ x: -24.72, z: -16.99 }, { x: -35.2, z: -37 }, { x: -31 })),
   // house 6 behind house 3: off house 3's walk (z 29.5), along the lawn north of house 3 and round to its door
   houseOffLeg("house_6", { x: 29, z: 20 }, houseSteps("house_3").step, HOUSE_WALK_WIDTH / 2, { z: 29.5 }, [{ x: 42, z: 29.5 }], 2.2),
-  // house 8 behind house 4: off house 4's walk (z 33.6, between house 10's side and house 4's front), along house 4's front, round its corner and to the door
-  houseOffLeg("house_8", { x: -32.4, z: 26.4 }, houseSteps("house_4").step, HOUSE_WALK_WIDTH / 2, { z: 33.6 }, [{ x: -40.6, z: 33.6 }, { x: -40.6, z: 40.6 }], 2),
+  // house 8 behind house 4: off house 4's walk (between house 10's side and house 4's front), along house 4's front, round its
+  // corner and to the door. Its far side runs flush on house 4's threshold line (2026-11-29, owner: "집 4번 앞 길 이음새 한 곳이
+  // 아직 각져 있어요"): 2.4 m wide on z 33.6 it ran 25 cm past it, so its kerb started under the steps and came out of their side
+  // 28 cm behind the bottom tread, a square notch of grass at the tread's corner, the one corner of the joins left unrounded (two
+  // open ends meeting, no kerb to round). Its near side stays on z 32.4 (its kerb 20 cm clear of house 10's wall), so it is 2.15 m.
+  houseOffLeg(
+    "house_8",
+    { x: -32.4, z: 26.4 },
+    houseSteps("house_4").step,
+    HOUSE_WALK_WIDTH / 2,
+    { z: alongThreshold("house_4", 32.4).z },
+    [{ x: -40.6, z: alongThreshold("house_4", 32.4).z }, { x: -40.6, z: 40.6 }],
+    2,
+    "open",
+    alongThreshold("house_4", 32.4).width,
+  ),
   // 케이슨랜드's gate: from the footbridge's south end (z 78) to the fountain's flagstone ring (r 2.5 round (-24, 88.225); the
   // cobble tucks under the ring where its chord is the walk's width), and on from the ring through the arch to the gate's leaves
   // (z 94.6; the queue's stanchions stand on it)
