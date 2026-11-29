@@ -53,8 +53,12 @@ export const ROOM_PENDANTS: Readonly<Record<string, readonly RoomPendant[]>> = {
  */
 export const ROOM_PENDANT_PARTS: Readonly<Record<string, { materials: ReadonlySet<string>; instances?: RegExp }>> = {
   lot_school_class: { materials: new Set(["LM_school_fabric", "LM_school_iron", "LM_school_paint", "M_school_print", "lotroom_glow"]) },
-  lot_temple_hall: { materials: new Set(["lotroom_glow"]), instances: /deung/ },
+  // (the 연등 are unlit paper since 2026-11-29: their glow cores are gone, LotRoom ROOM_LIGHTS_OFF; the buds fade as copies)
+  lot_temple_hall: { materials: new Set(), instances: /deung/ },
 };
+
+/** How much of the room's lamps a room's pendants take (PendantFades.lamp; 1 when not listed): the 연등 are unlit paper. */
+export const PENDANT_LAMP_SHARE: Readonly<Record<string, number>> = { lot_temple_hall: 0.15 };
 
 /** The rooms whose night shells are opal globes and lamp glass (shaded round: the classroom's pendants, the café's globes and lamps; the 연등's glow cores stay as they are). */
 export const OPAL_GLOW_UNITS: ReadonlySet<string> = new Set(["lot_school_class", "lot_cafe_room", "lot_cafe_upstairs"]);
@@ -148,24 +152,36 @@ function tagInstances(mesh: InstancedMesh, pendants: readonly RoomPendant[], ori
 /** The pendants' fades (uniform, shared by the room's patched materials): 1 drawn, 0 gone. */
 export interface PendantFades {
   value: number[];
+  /**
+   * How much of the room's lamps (LotRoom's lamp term) a pendant's own surface takes (1 = all). The 대웅전's 연등 are unlit paper
+   * (owner 2026-11-29): the door-side lamp, a metre or two under the front rows, burned their paper white and the post chain's bloom
+   * haloed them like lit lanterns, while a bud seen from its far side read dark — lit and unlit at once. They take a little of the lamps,
+   * so every bud reads as the same paper under the hall's light from every side.
+   */
+  lamp: { value: number };
 }
 
 export function pendantFades(): PendantFades {
-  return { value: new Array<number>(PENDANT_MAX).fill(1) };
+  return { value: new Array<number>(PENDANT_MAX).fill(1), lamp: { value: 1 } };
 }
 
 const PEND_VERT_PARS = /* glsl */ `
 attribute float aPend;
 uniform float uPendFade[ ${PENDANT_MAX} ];
 varying float vPendFade;
+varying float vPendTag;
 void main() {`;
 const PEND_VERT = /* glsl */ `#include <project_vertex>
 {
   int pk = int( aPend + 0.5 ) - 1;
   vPendFade = pk >= 0 ? uPendFade[ clamp( pk, 0, ${PENDANT_MAX - 1} ) ] : 1.0;
+  vPendTag = pk >= 0 ? 1.0 : 0.0;
 }`;
 const PEND_FRAG_PARS = /* glsl */ `
+#define PEND_TAGGED 1
+uniform float uPendLamp;
 varying float vPendFade;
+varying float vPendTag;
 void main() {
   if ( vPendFade < 0.999 ) {
     // a screen-door fade (interleaved gradient noise): opaque drawing, no sorting
@@ -181,11 +197,12 @@ export function patchPendantFade(m: Material, fades: PendantFades): void {
   m.onBeforeCompile = (shader, r) => {
     prev?.call(m, shader, r);
     shader.uniforms.uPendFade = fades;
+    shader.uniforms.uPendLamp = fades.lamp;
     shader.vertexShader = shader.vertexShader.replace("void main() {", PEND_VERT_PARS).replace("#include <project_vertex>", PEND_VERT);
     shader.fragmentShader = shader.fragmentShader.replace("void main() {", PEND_FRAG_PARS);
   };
   const key = m.customProgramCacheKey.bind(m);
-  m.customProgramCacheKey = () => `${key()}|pendfade`;
+  m.customProgramCacheKey = () => `${key()}|pendfade2`;
   m.needsUpdate = true;
 }
 

@@ -48,7 +48,7 @@ import { LOT_ROOM_LIGHT } from "../DayNight";
 import { applyLotTextures, drawnTris, lotSurfaceMaterial } from "./lotsPrep";
 import { roomBaked } from "./roomBaked";
 import { standDisplayBooks } from "./roomDisplayBooks";
-import { OPAL_GLOW_UNITS, ROOM_PENDANTS, ROOM_PENDANT_PARTS, drivePendantFades, patchOpalGlow, patchPendantFade, pendantFades, tagRoomPendants, type PendantFades } from "./roomPendants";
+import { OPAL_GLOW_UNITS, PENDANT_LAMP_SHARE, ROOM_PENDANTS, ROOM_PENDANT_PARTS, drivePendantFades, patchOpalGlow, patchPendantFade, pendantFades, tagRoomPendants, type PendantFades } from "./roomPendants";
 import { LotTextureBank, capMips, fetchLotManifest, loadLotOwnMap, manifestPaths, type LotMatSpec } from "./lotTextures";
 
 /**
@@ -426,6 +426,14 @@ export function windowViewProxy(room: LotRoom): WindowViewProxy {
   };
 }
 
+/**
+ * A room's night lamps that stay dark (their `lotnight__` glow nodes are dropped at load: no glow core, no halo, day or night).
+ * The 대웅전's 연등 (owner 2026-11-29: "다 켜져있는데 다른 각도에서 보면 가까운 등은 꺼져있는걸로 보여. 그냥 등에 불은 다 끄도록
+ * 하자"): the glow cores inside the paper buds showed through from afar, while from the side a near bud's paper hid its core — lit
+ * and unlit at once. Now every 연등 is an unlit paper lantern, shaded by the hall's own light like the rest of it.
+ */
+export const ROOM_LIGHTS_OFF: Readonly<Record<string, RegExp>> = { lot_temple_hall: /^lotnight__lot_temple_hall_lanterns/ };
+
 export const ROOM_GRADE: Readonly<Record<string, readonly [number, number, number]>> = { lot_chapel_nave: [0.80, 0.93, 1.18] };
 
 /**
@@ -683,6 +691,11 @@ const LAMP_FRAG = /* glsl */ `#include <lights_fragment_end>
     // (a broad lobe: the lamps' intensities are tuned for diffuse light, and a sharp GGX peak from them bloomed the whole altar)
     rSpec += rIn * BRDF_GGX( Ln, rV, rN, rLobe ) * ( 0.35 * metalnessFactor );
   }
+#ifdef PEND_TAGGED
+  // (a pendant's own share of the lamps: roomPendants.ts PendantFades.lamp)
+  rSum *= mix( 1.0, uPendLamp, vPendTag );
+  rSpec *= mix( 1.0, uPendLamp, vPendTag );
+#endif
   reflectedLight.directDiffuse += rSum * material.diffuseContribution * RECIPROCAL_PI;
   reflectedLight.directSpecular += rSpec;
 }`;
@@ -1018,7 +1031,7 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
     let draws = 0;
     const drop: Object3D[] = [];
     scene.traverse((o) => {
-      if (o.name.startsWith("col__")) {
+      if (o.name.startsWith("col__") || ROOM_LIGHTS_OFF[unit]?.test(o.name)) {
         drop.push(o);
         return;
       }
@@ -1129,6 +1142,7 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
     const hung = ROOM_PENDANTS[unit];
     if (hung) {
       const fades = pendantFades();
+      fades.lamp.value = PENDANT_LAMP_SHARE[unit] ?? 1;
       const origin = (extras as { origin?: { x: number; z: number } }).origin ?? { x: 0, z: 0 };
       const tagged = tagRoomPendants(scene, hung, origin, room.unit.interior.ceiling, ROOM_PENDANT_PARTS[unit] ?? { materials: new Set() });
       for (const o of tagged) for (const m of matsOf(o)) patchPendantFade(m, fades);
