@@ -29,7 +29,8 @@ import { patchLotLight, type LotNodes } from "./lotsPrep";
  */
 export const REAL_DOORS = {
   lot_library_main: { style: "library", hingeGap: 0.012 },
-  lot_church_main: { style: "church" },
+  // the church's kit leaves are 8 mm wider each than its 2.2 m opening too: hung 12 mm clear, its iron straps swing clear of the jamb
+  lot_church_main: { style: "church", hingeGap: 0.012 },
 } as const satisfies Record<string, { style: "library" | "church"; hingeGap?: number }>;
 export type RealDoorStyle = (typeof REAL_DOORS)[keyof typeof REAL_DOORS]["style"];
 
@@ -242,7 +243,8 @@ export function leafParts(style: RealDoorStyle, L: LeafSpec, oak: V3, metal: V3)
     const hingeS = L.hinge === "s0" ? s0 : s1;
     for (const hy of [y0 + 0.3, (y0 + y1) / 2, y1 - 0.3]) m.g.cylinder([hingeS, hy - 0.06, -ht], [hingeS, hy + 0.06, -ht], 0.012, 0.012, 8, metal, true);
   } else {
-    // black iron strap hinges across the leaf from its hinge edge (the street face), each with a round terminal and nail heads
+    // black iron strap hinges across the leaf from its hinge edge (the street face), each with a round terminal and nail heads; nothing
+    // reaches past the hinge stile's edge (the jamb is there), the straps' knuckles sit on the room side
     const hingeS = L.hinge === "s0" ? s0 : s1;
     const into = L.hinge === "s0" ? 1 : -1;
     const len = (s1 - s0) * 0.72;
@@ -255,8 +257,9 @@ export function leafParts(style: RealDoorStyle, L: LeafSpec, oak: V3, metal: V3)
       m.box(Math.min(hingeS + into * len * 0.45, sEnd), Math.max(hingeS + into * len * 0.45, sEnd), hy - 0.022, hy + 0.022, strapT0, strapT1, "s");
       m.disc(sEnd, hy, strapT1 - 0.002, 0.045, 0.006, 14);
       for (let n = 1; n <= 4; n++) m.disc(hingeS + into * len * (n / 5), hy, strapT1 - 0.001, 0.011, 0.006, 6);
-      // the knuckle at the hinge edge
-      m.g.cylinder([hingeS, hy - 0.07, ht + 0.012], [hingeS, hy + 0.07, ht + 0.012], 0.018, 0.018, 8, metal, true);
+      // the pintle's knuckle on the room side, on the hinge axis (an inward leaf turns about its room-face corner): on the street face it
+      // stood 2.6 cm past the hinge edge and swung into the jamb's reveal (owner 2026-11-29 "교회 정문이 열릴 때 쇠 경첩 장식이 벽에 살짝 닿아요")
+      m.g.cylinder([hingeS, hy - 0.07, -ht], [hingeS, hy + 0.07, -ht], 0.013, 0.013, 8, metal, true);
     }
     // the ring pull on its boss (street face), a plain boss on the room side, the keyhole escutcheon on the right leaf
     const rs = inner + toward * 0.12;

@@ -197,6 +197,9 @@ export function triBoxOverlap(a: Vector3, b: Vector3, c: Vector3, min: Vector3, 
   return !sep(new Vector3().crossVectors(f[0]!, f[1]!));
 }
 
+/** How far from its hinge axis (m) a leaf's fittings count as its hinge stile's ("hingeIron" clearance). */
+export const HINGE_IRON = 0.3;
+
 /** The margins (m) the clearance is reported in: the largest one the leaf keeps all the way round. */
 export const CLEARANCE_STEPS = [0, 0.002, 0.005, 0.01, 0.015, 0.02, 0.03, 0.05] as const;
 
@@ -205,9 +208,11 @@ export const CLEARANCE_STEPS = [0, 0.002, 0.005, 0.01, 0.015, 0.02, 0.03, 0.05] 
  * off the rest of its building, swept shut → open in 5% steps (owner 2026-11-29 "도서관 문이 열릴 때 벽에 5cm쯤 닿아요"): the box grown
  * sideways by each margin of CLEARANCE_STEPS (not up or down: the floor and the threshold run under every leaf by design) is tested
  * against every triangle of the lot within 3 m; `clearance` is the largest margin with no triangle inside at any step (−1: touching).
+ * `part` "hingeIron": the leaf's fittings at its hinge stile instead (its metal within HINGE_IRON of the hinge axis, the knuckles on the
+ * axis itself left out as above): the church's strap hinges' roots (owner 2026-11-29 "교회 정문이 열릴 때 쇠 경첩 장식이 벽에 살짝 닿아요").
  * DEV only; the leaves are put back.
  */
-export function doorLeafClearance(nodes: LotNodes, only?: string): Array<{ door: string; leaf: string; clearance: number; worstAt: number | null }> {
+export function doorLeafClearance(nodes: LotNodes, only?: string, part: "oak" | "hingeIron" = "oak"): Array<{ door: string; leaf: string; clearance: number; worstAt: number | null }> {
   const out: Array<{ door: string; leaf: string; clearance: number; worstAt: number | null }> = [];
   nodes.root.updateMatrixWorld(true);
   for (const rig of nodes.doors) {
@@ -234,10 +239,17 @@ export function doorLeafClearance(nodes: LotNodes, only?: string): Array<{ door:
       const v = new Vector3();
       leaf.node.traverse((o) => {
         const m = o as Mesh;
-        if (!m.isMesh || !/__oak$/.test(m.name)) return;
+        if (!m.isMesh || !(part === "oak" ? /__oak$/ : /__metal$/).test(m.name)) return;
         const pos = m.geometry.getAttribute("position");
         const toPivot = new Matrix4().multiplyMatrices(invPivot, m.matrixWorld);
-        for (let i = 0; i < pos.count; i++) box.expandByPoint(v.fromBufferAttribute(pos, i).applyMatrix4(toPivot));
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(toPivot);
+          if (part === "hingeIron") {
+            const r = Math.hypot(v.x, v.z);
+            if (r < HINGE_KNUCKLE || r > HINGE_IRON) continue;
+          }
+          box.expandByPoint(v);
+        }
       });
       if (box.isEmpty()) continue;
       let best: number = CLEARANCE_STEPS[CLEARANCE_STEPS.length - 1];
