@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MARKER_MIN_RING_PX, blinkOpacity, markerRadiusMetres, metresPerPixel, ripplePhase } from "./mapMarker";
+import { MARKER_MIN_RING_PX, MARKER_PHONE_RING_PX, blinkOpacity, markerRadiusMetres, markerRingPx, metresPerPixel, ripplePhase } from "./mapMarker";
 
 const FOV = (50 * Math.PI) / 180;
 
@@ -40,5 +40,16 @@ describe("overview self marker", () => {
     expect(ripplePhase(0.8)).toBeCloseTo(0.5);
     expect(ripplePhase(1.6)).toBeCloseTo(0);
     expect(ripplePhase(-0.4)).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("phone marker size (owner 2026-11-29: too big on the phone map)", () => {
+  it("is smaller on a phone than on a PC screen, and the same px from any height", () => {
+    expect(markerRingPx(375, 812)).toBe(MARKER_PHONE_RING_PX);
+    expect(markerRingPx(1280, 800)).toBe(30);
+    expect(MARKER_PHONE_RING_PX).toBeLessThan(20);
+    expect(MARKER_PHONE_RING_PX).toBeGreaterThanOrEqual(MARKER_MIN_RING_PX);
+    const r = markerRadiusMetres(209, FOV, 812, markerRingPx(375, 812));
+    expect(r / metresPerPixel(209, FOV, 812)).toBeCloseTo(MARKER_PHONE_RING_PX, 3);
   });
 });
