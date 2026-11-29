@@ -94,3 +94,49 @@ export function meTagSpot(cx: number, cy: number, r: number, w: number, h: numbe
   }
   return { x: cx, y: cy - (r + g + h / 2) };
 }
+
+/** How far (px) a name may sit from its place's point (the chip's nearest edge), before it waits for a closer zoom instead. */
+export const NEAR_REACH_PX = 60;
+
+/** The nearby spots' offsets (nearest first), cached per chip size: a map asks for the same few sizes every pass. */
+const nearCache = new Map<string, ReadonlyArray<readonly [number, number]>>();
+function nearOffsets(w: number, h: number, reach: number): ReadonlyArray<readonly [number, number]> {
+  const key = `${Math.round(w)}|${Math.round(h)}|${reach}`;
+  let out = nearCache.get(key);
+  if (!out) {
+    const list: [number, number][] = [];
+    const sx = 6;
+    const sy = 5;
+    const mx = w / 2 + reach;
+    const my = h / 2 + reach;
+    for (let dx = -Math.floor(mx / sx) * sx; dx <= mx; dx += sx)
+      for (let dy = -Math.floor(my / sy) * sy; dy <= my; dy += sy) {
+        // the point's distance to the moved chip (0 while the chip still covers it)
+        const ox = Math.max(0, Math.abs(dx) - w / 2);
+        const oy = Math.max(0, Math.abs(dy) - h / 2);
+        if (Math.hypot(ox, oy) <= reach) list.push([dx, dy]);
+      }
+    // nearest first; a tie goes up before down, then left before right
+    list.sort((a, b) => Math.hypot(a[0], a[1] * 1.6) - Math.hypot(b[0], b[1] * 1.6) || a[1] - b[1] || a[0] - b[0]);
+    out = list;
+    if (nearCache.size > 64) nearCache.clear();
+    nearCache.set(key, out);
+  }
+  return out;
+}
+
+/**
+ * Before a name waits (phone review 2026-11-29: at the whole-map zoom important names were hidden with free room around them):
+ * the nearest spot around its place — above, below, aside or a little diagonal — with its nearest edge at most `reach` px from
+ * the place's point (the chip's centre at rest), clear of `taken` and on the screen. null: none within reach.
+ */
+export function nearSpot(base: Box, taken: readonly Box[], vw: number, vh: number, g: ChipGap, reach = NEAR_REACH_PX): { dx: number; dy: number } | null {
+  const w = base.right - base.left;
+  const h = base.bottom - base.top;
+  for (const [dx, dy] of nearOffsets(w, h, reach)) {
+    const r = { left: base.left + dx, right: base.right + dx, top: base.top + dy, bottom: base.bottom + dy };
+    if (r.left < 4 || r.right > vw - 4 || r.top < 4 || r.bottom > vh - 4) continue;
+    if (!taken.some((d) => clashes(r, d, g))) return { dx, dy };
+  }
+  return null;
+}

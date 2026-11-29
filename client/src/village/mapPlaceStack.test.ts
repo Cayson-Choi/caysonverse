@@ -84,3 +84,31 @@ describe("the '내 위치' tag touches its marker (owner review 2026-11-29: 80 p
     expect(p.x - 33).toBeLessThan(110);
   });
 });
+
+describe("nearSpot: a name tries every spot around its place before it waits (phone review 2026-11-29)", () => {
+  const box = (left: number, top: number, w: number, h: number) => ({ left, top, right: left + w, bottom: top + h });
+  const hit = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  it("boxed in where chipSpot gives up, a clear spot within reach of its point", async () => {
+    const { chipSpot, nearSpot, clashes, CHIP_GAP_COARSE, NEAR_REACH_PX } = await import("./mapPlaceStack");
+    const chip = box(150, 400, 90, 36);
+    // the '내 위치' tag right on it, neighbours on both sides and below: only the room above-left is free
+    const taken = [box(160, 395, 70, 26), box(250, 390, 110, 36), box(30, 400, 110, 36), box(130, 450, 140, 36)];
+    expect(chipSpot(chip, taken, 390, 844, CHIP_GAP_COARSE)).toBeNull();
+    const s = nearSpot(chip, taken, 390, 844, CHIP_GAP_COARSE)!;
+    expect(s).not.toBeNull();
+    const r = box(150 + s.dx, 400 + s.dy, 90, 36);
+    expect(taken.some((d) => clashes(r, d, CHIP_GAP_COARSE))).toBe(false);
+    // its place's point (the chip's centre at rest) is at most NEAR_REACH_PX from the moved chip
+    const px = 195;
+    const py = 418;
+    const ox = Math.max(0, r.left - px, px - r.right);
+    const oy = Math.max(0, r.top - py, py - r.bottom);
+    expect(Math.hypot(ox, oy)).toBeLessThanOrEqual(NEAR_REACH_PX);
+    expect(hit(r, box(4, 4, 382, 836))).toBe(true);
+  });
+  it("where it rests when that is clear; null when nothing within reach is", async () => {
+    const { nearSpot, CHIP_GAP_COARSE } = await import("./mapPlaceStack");
+    expect(nearSpot(box(150, 400, 90, 36), [], 390, 844, CHIP_GAP_COARSE)).toEqual({ dx: 0, dy: 0 });
+    expect(nearSpot(box(150, 400, 90, 36), [box(0, 200, 390, 400)], 390, 844, CHIP_GAP_COARSE)).toBeNull();
+  });
+});

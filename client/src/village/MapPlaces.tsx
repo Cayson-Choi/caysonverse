@@ -11,7 +11,7 @@ import type { Pose, SeatState } from "../game/types";
 import { MAP_PLACES } from "./villagePlaces";
 import { cancelMapWalk, startMapWalk } from "./mapWalk";
 import { byLabelPriority, labelShown } from "./mapLabelLod";
-import { CHIP_GAP_COARSE, CHIP_GAP_FINE, chipSpot, clashes, mapPlaceKey, mapPlaceZRange, meTagSpot, type Box } from "./mapPlaceStack";
+import { CHIP_GAP_COARSE, CHIP_GAP_FINE, chipSpot, clashes, mapPlaceKey, mapPlaceZRange, meTagSpot, nearSpot, type Box } from "./mapPlaceStack";
 import "./mapPlaces.css";
 
 /**
@@ -148,7 +148,8 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
       // in order: the full name near its place, the short form near it, then (under the HUD only) either a whole chip away
       const full = tag.getBoundingClientRect();
       let r = full;
-      let spot = picked ? { dx: 0, dy: 0 } : chipSpot(full, taken, vw, vh, gap);
+      // (then any spot around its place within reach, before it waits: phone review 2026-11-29)
+      let spot = picked ? { dx: 0, dy: 0 } : (chipSpot(full, taken, vw, vh, gap) ?? nearSpot(full, taken, vw, vh, gap));
       // the short form is a house's number ("8번"); another place keeps its whole name or waits (never an icon alone)
       const house = t.classList.contains("is-house");
       if (!spot) {
@@ -157,7 +158,7 @@ export function MapPlaces({ pose, seat }: { pose: Pose; seat: SeatState }) {
           t.classList.add("is-compact");
           short = tag.getBoundingClientRect();
           r = short;
-          spot = chipSpot(short, taken, vw, vh, gap);
+          spot = chipSpot(short, taken, vw, vh, gap) ?? nearSpot(short, taken, vw, vh, gap);
         }
         // a whole chip away only out from under the HUD (the chat bar): crowded by other chips it never takes a neighbour's place
         if (!spot && hud.some((d) => clashes(full, d, gap))) {
