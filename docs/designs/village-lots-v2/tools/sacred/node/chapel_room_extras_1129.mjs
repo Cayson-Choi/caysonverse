@@ -11,7 +11,7 @@ for (const f of process.argv.slice(2)) {
   let n = 0;
   for (const s of j.asset.extras.sacred) {
     if (s.node === "lotstatue__lot_chapel_nave_crucifix") {
-      s.triangles = { pc: 25303, phone: 6138 };
+      s.triangles = { pc: 25394, phone: 6119 };
       s.what = "십자고상 (carved crucifix, real scan; its lost feet re-carved 2026-11-29) on the apse wall above the tabernacle";
       n++;
     }
