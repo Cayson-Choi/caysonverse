@@ -1,3 +1,4 @@
+import { deferProgramDeletes } from "./programDelete";
 import type { BufferGeometry, Camera, Material, Object3D, Scene, Texture, WebGLRenderTarget, WebGLRenderer } from "three";
 
 /**
@@ -154,6 +155,9 @@ export function installProgramGate(
 ): { uninstall: () => void; stats: ProgramGateStats; prefetch: (root: Object3D) => void } {
   const stats: ProgramGateStats = { held: 0, compiles: 0, forced: 0, pending: 0, decoded: 0, uploads: 0, mismatches: [] };
   if (!gl.extensions.has("KHR_parallel_shader_compile")) return { uninstall: () => {}, stats, prefetch: () => {} };
+  // (a program deleted mid-compile hands its name to the next shader: programDelete.ts)
+  const ctx = (gl as { getContext?: () => unknown }).getContext?.() as WebGL2RenderingContext | undefined;
+  const restoreDeletes = ctx && typeof ctx.deleteProgram === "function" ? deferProgramDeletes(ctx) : () => {};
   const own = gl as WebGLRenderer & { renderBufferDirect: RenderBufferDirect };
   const original = own.renderBufferDirect;
   const tracks = new WeakMap<Material, Track>();
@@ -458,6 +462,7 @@ export function installProgramGate(
     prefetch,
     uninstall: () => {
       if (rafId) cancelAnimationFrame(rafId);
+      restoreDeletes();
       own.renderBufferDirect = original;
       ownRender.render = originalRender;
       queue.clear();

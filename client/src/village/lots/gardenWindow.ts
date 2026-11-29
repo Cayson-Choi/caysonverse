@@ -1,4 +1,4 @@
-import { DoubleSide, Matrix3, MeshBasicMaterial, Vector3, type Texture } from "three";
+import { DoubleSide, Matrix3, MeshBasicMaterial, Vector3, Vector4, type Texture } from "three";
 import layout from "./gardenChart.json";
 import views from "./windowViews.json";
 import { WINDOW_VIEW_RADIUS } from "./windowView";
@@ -77,6 +77,7 @@ vec3 viewLight(sampler2D tex, vec3 ray, float k) {
 }
 uniform sampler2D uViewDusk;
 uniform sampler2D uViewNight;
+uniform sampler2D uViewDay;
 uniform vec3 uViewWeight;
 uniform vec3 uViewK;
 uniform float uViewGain;
@@ -84,7 +85,18 @@ uniform vec3 uViewEye;
 uniform mat3 uViewTurn;
 uniform float uViewRadius;
 uniform float uViewGround;
+uniform vec4 uViewNear;
+uniform float uViewNearOn;
+uniform float uViewNearReach;
 varying vec3 vViewWorld;
+// the three bakes, weighted by the clock (uniform weights: no divergent derivatives)
+vec3 viewAll(vec3 ray) {
+  vec3 light = vec3(0.0);
+  if (uViewWeight.x > 0.0) light += uViewWeight.x * viewLight(uViewDay, ray, uViewK.x);
+  if (uViewWeight.y > 0.0) light += uViewWeight.y * viewLight(uViewDusk, ray, uViewK.y);
+  if (uViewWeight.z > 0.0) light += uViewWeight.z * viewLight(uViewNight, ray, uViewK.z);
+  return light;
+}
 `;
 
 /** The day / golden-hour / night weights for the clock's look now (barycentric in (night, golden) between the three keys). */
@@ -113,7 +125,26 @@ export function windowViewWeights(keys: readonly WindowViewKey[], night: number,
  * stands in the game (LotRoom.origin). `gain`: 1 / the room's exposure lift (the panorama is the village's light; the room's
  * frame is exposed LOT_ROOM_LIGHT.exposure higher).
  */
-export function gardenWindow(maps: readonly (Texture | undefined)[], view: WindowViewRoom | undefined, origin: { x: number; z: number }, gain = 1): MeshBasicMaterial {
+/**
+ * Per-room adjustments of the view's proxy (fix 2026-11-29, the café's windows smeared to streaks):
+ *  - `floor`: the room's floor above the village's ground (m): the café's upstairs salon stands a storey up, but it reads the
+ *    ground floor's bake — with the ground plane and the bake's eye at its own floor, the ground right outside came out a storey
+ *    too near, and looking down from the sideboards it smeared into a motion-blur streak.
+ *  - `near`: the building's footprint in the room's frame (min x, max x, min z, max z, m) grown by a margin, standing as a wall
+ *    round the room in place of the far cylinder: the café's terrace (its chairs, tables, umbrellas, the planters, the bus at the
+ *    stop) stands right outside the ground floor's windows, and on the ground plane each chair leg became a long radial streak once
+ *    the camera was not at the bake's eye. On the near wall the bake reads like a photograph a couple of metres out: upright, sharp,
+ *    shifting with the camera. (Upstairs the plain proxy reads right: from a storey up the view is the lane and the roofs.)
+ */
+/** The farthest (m) a ray runs from the pane to the near wall: along the building's face the box's side is far away. */
+export const WINDOW_VIEW_NEAR_REACH = 3;
+
+export interface WindowViewProxy {
+  floor?: number;
+  near?: readonly [number, number, number, number];
+}
+
+export function gardenWindow(maps: readonly (Texture | undefined)[], view: WindowViewRoom | undefined, origin: { x: number; z: number }, gain = 1, proxy: WindowViewProxy = {}): MeshBasicMaterial {
   const day = maps[0];
   const material = new MeshBasicMaterial({ name: "M_garden", map: day ?? null, side: DoubleSide, fog: false });
   if (!day || !view) {
@@ -125,15 +156,19 @@ export function gardenWindow(maps: readonly (Texture | undefined)[], view: Windo
   const turn = new Matrix3().set(a, 0, b, 0, 1, 0, c, 0, d);
   const k = view.keys.map((x) => x.k);
   const uniforms = {
+    uViewDay: { value: day },
     uViewDusk: { value: maps[1] ?? day },
     uViewNight: { value: maps[2] ?? day },
     uViewWeight: { value: new Vector3(1, 0, 0) },
     uViewK: { value: new Vector3(k[0] ?? 1, k[1] ?? k[0] ?? 1, k[2] ?? k[0] ?? 1) },
     uViewGain: { value: gain },
-    uViewEye: { value: new Vector3(origin.x + view.eyeRoom[0], view.eyeRoom[1], origin.z + view.eyeRoom[2]) },
+    uViewEye: { value: new Vector3(origin.x + view.eyeRoom[0], view.eyeRoom[1] - (proxy.floor ?? 0), origin.z + view.eyeRoom[2]) },
     uViewTurn: { value: turn },
     uViewRadius: { value: WINDOW_VIEW_RADIUS },
-    uViewGround: { value: 0 },
+    uViewGround: { value: -(proxy.floor ?? 0) },
+    uViewNear: { value: proxy.near ? new Vector4(origin.x + proxy.near[0], origin.x + proxy.near[1], origin.z + proxy.near[2], origin.z + proxy.near[3]) : new Vector4() },
+    uViewNearOn: { value: proxy.near ? 1 : 0 },
+    uViewNearReach: { value: WINDOW_VIEW_NEAR_REACH },
   };
   material.userData.windowView = uniforms;
   material.onBeforeCompile = (shader) => {
@@ -154,17 +189,21 @@ export function gardenWindow(maps: readonly (Texture | undefined)[], view: Windo
           float t = 1e6;
           float disc = qb * qb - qa * qc;
           if (qa > 1e-6 && disc > 0.0) t = (-qb + sqrt(disc)) / qa;
-          if (dir.y < -1e-4) t = min(t, (uViewGround - vViewWorld.y) / dir.y);
+          float tGround = dir.y < -1e-4 ? (uViewGround - vViewWorld.y) / dir.y : 1e6;
+          t = min(t, tGround);
+          if (uViewNearOn > 0.5) {
+            // the near wall round the building (we are inside it): what stands right outside stands upright on it
+            float tx = dir.x > 1e-5 ? (uViewNear.y - vViewWorld.x) / dir.x : (dir.x < -1e-5 ? (uViewNear.x - vViewWorld.x) / dir.x : 1e6);
+            float tz = dir.z > 1e-5 ? (uViewNear.w - vViewWorld.z) / dir.z : (dir.z < -1e-5 ? (uViewNear.z - vViewWorld.z) / dir.z : 1e6);
+            // (a ray along the building's own face — through the glass door from behind — meets it no farther than uViewNearReach)
+            t = min(tGround, min(max(min(tx, tz), 0.0), uViewNearReach));
+          }
           vec3 seen = t < 1e5 ? vViewWorld + dir * t - uViewEye : dir;
-          vec3 ray = normalize(uViewTurn * seen);
-          vec3 light = vec3(0.0);
-          if (uViewWeight.x > 0.0) light += uViewWeight.x * viewLight(map, ray, uViewK.x);
-          if (uViewWeight.y > 0.0) light += uViewWeight.y * viewLight(uViewDusk, ray, uViewK.y);
-          if (uViewWeight.z > 0.0) light += uViewWeight.z * viewLight(uViewNight, ray, uViewK.z);
+          vec3 light = viewAll(normalize(uViewTurn * seen));
           diffuseColor.rgb *= light * uViewGain;
         }`,
       );
   };
-  material.customProgramCacheKey = () => "lot-window-village-view";
+  material.customProgramCacheKey = () => "lot-window-village-view-5";
   return material;
 }

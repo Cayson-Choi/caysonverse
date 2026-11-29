@@ -409,7 +409,8 @@ async function mapCheck(p, label) {
   const minRed = Math.min(...reds);
   run.check(
     `${label} 지도: 내 위치 표시가 크게 보임 (붉은 원 ${maxRed}px², 지름 약 ${Math.round(2 * Math.sqrt(maxRed / Math.PI))}px, 노란 고리 ${Math.max(...samples.map((s) => s.yellow))}px²)`,
-    maxRed > 500 && samples.some((s) => s.yellow > 150),
+    // phone: a smaller marker since 2026-11-29 (owner: it was too big on the phone map)
+    vp.width < 600 ? maxRed > 120 && maxRed < 1400 && samples.some((s) => s.yellow > 60) : maxRed > 500 && samples.some((s) => s.yellow > 150),
     { at, samples: samples.slice(0, 3) },
   );
   run.check(`${label} 지도: "내 위치" 이름표가 화면 안에 보임`, shownTag && tag && tag.width > 40 && tag.y > 0 && tag.x > 0 && tag.x + tag.width < vp.width, { tag, shownTag });

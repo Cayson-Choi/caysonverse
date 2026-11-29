@@ -4,7 +4,7 @@ import { Html } from "@react-three/drei";
 import { DoubleSide, type Group, type Material, type Mesh, type PerspectiveCamera } from "three";
 import { viewState } from "./viewState";
 import { OV_VIS_BLEND } from "./viewMode";
-import { blinkOpacity, markerRadiusMetres, ripplePhase } from "./mapMarker";
+import { blinkOpacity, markerRadiusMetres, markerRingPx, ripplePhase } from "./mapMarker";
 import type { Pose } from "./types";
 
 /**
@@ -48,13 +48,13 @@ export function OverviewMarker({ pose }: { pose: Pose }) {
     const cam = state.camera as PerspectiveCamera;
     const fov = cam.isPerspectiveCamera ? (cam.fov * Math.PI) / 180 : 0;
     const height = Math.max(viewState.ovHeight, cam.position.y);
-    g.scale.setScalar(markerRadiusMetres(height, fov, state.size.height));
+    g.scale.setScalar(markerRadiusMetres(height, fov, state.size.height, markerRingPx(state.size.width, state.size.height)));
     const t = state.clock.elapsedTime;
     const o = blinkOpacity(t);
     if (discMat.current) discMat.current.opacity = o;
     if (ringMat.current) ringMat.current.opacity = o;
     const p = ripplePhase(t);
-    if (rippleMesh.current) rippleMesh.current.scale.setScalar(0.9 + p * 1.5);
+    if (rippleMesh.current) rippleMesh.current.scale.setScalar(0.9 + p * 1.1);
     if (rippleMat.current) rippleMat.current.opacity = 0.8 * (1 - p);
   });
 

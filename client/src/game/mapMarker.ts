@@ -6,8 +6,15 @@
 
 /** Screen radius (px) of the marker's outer ring on a normal screen. */
 export const MARKER_RING_PX = 30;
+/** On a phone-sized screen (shorter side < 600 px) the ring is smaller: 30 px covered too much of the phone map (owner 2026-11-29). */
+export const MARKER_PHONE_RING_PX = 14;
 /** Never smaller than this on screen, whatever the viewport. */
-export const MARKER_MIN_RING_PX = 22;
+export const MARKER_MIN_RING_PX = 12;
+
+/** The ring radius in screen px for a viewport: smaller on a phone. */
+export function markerRingPx(viewportWidthPx: number, viewportHeightPx: number): number {
+  return Math.min(viewportWidthPx, viewportHeightPx) < 600 ? MARKER_PHONE_RING_PX : MARKER_RING_PX;
+}
 /** One blink (bright, dim, bright) every this many seconds. */
 export const MARKER_BLINK_SEC = 0.9;
 

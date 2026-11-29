@@ -3,10 +3,12 @@ import { useFrame, useThree } from "@react-three/fiber";
 import {
   AdditiveBlending,
   AmbientLight,
+  BufferGeometry,
   Color,
   DataTexture,
   DoubleSide,
   EquirectangularReflectionMapping,
+  Float32BufferAttribute,
   HalfFloatType,
   LinearFilter,
   Group,
@@ -40,10 +42,14 @@ import { beginHouseEntry, houseEntryReady, houseEntryState } from "../houseEntry
 import { dayNight } from "../dayNightDriver";
 import { versionedUrl } from "../modelUrl";
 import { lotGltfLoader, loadManifestMaps, disposeLoadedLots } from "./lotsLoader";
-import { WINDOW_VIEWS, gardenWindow, windowViewWeights } from "./gardenWindow";
+import { WINDOW_VIEWS, gardenWindow, windowViewWeights, type WindowViewProxy } from "./gardenWindow";
+import { CAFE_STOREY } from "@caysonverse/shared/village/cafeRoom";
 import { LOT_ROOM_LIGHT } from "../DayNight";
 import { applyLotTextures, drawnTris, lotSurfaceMaterial } from "./lotsPrep";
 import { roomBaked } from "./roomBaked";
+import { standDisplayBooks } from "./roomDisplayBooks";
+import { OPAL_GLOW_UNITS, PENDANT_LAMP_SHARE, ROOM_PENDANTS, ROOM_PENDANT_PARTS, drivePendantFades, patchOpalGlow, patchPendantFade, pendantFades, tagRoomPendants, type PendantFades } from "./roomPendants";
+import { LIT_CANDLE_ROOMS, buildLotCandles, type LotCandles } from "./lotCandles";
 import { LotTextureBank, capMips, fetchLotManifest, loadLotOwnMap, manifestPaths, type LotMatSpec } from "./lotTextures";
 
 /**
@@ -337,6 +343,12 @@ interface RoomLights {
   ambient: [string, number, number];
   /** The fire's light (room frame; the model's `fire__<unit>_light` moves it on load). */
   fire?: [number, number, number];
+  /**
+   * The fire's lamp raised this far (m) over the model's node: the chapel's node sits 0.15 m over the missal on the altar, and the
+   * lamp's steep falloff (1 / d^1.6) blew the open book out to an orange-white blob by day and by night (sweep 2026-11-28). Above the
+   * candle tips it still warms the altar, the tabernacle and the crucifix.
+   */
+  fireLift?: number;
   points: Array<[number, number, number, string, number, number]>;
   spots: Array<[number, number, number, number, number, number, string, number]>;
 }
@@ -397,7 +409,137 @@ export function stripRoomGoods(scene: Object3D, unit: string, origin: { x: numbe
   return dropped;
 }
 
+/**
+ * The café's window views (sweep 2026-11-28: streaks; gardenWindow.ts WindowViewProxy): the upstairs salon reads the ground floor's bake
+ * a storey up; the ground floor stands its terrace on a wall round the building, WINDOW_VIEW_NEAR_MARGIN out.
+ */
+export const WINDOW_VIEW_FLOOR: Readonly<Record<string, number>> = { lot_cafe_upstairs: CAFE_STOREY };
+export const WINDOW_VIEW_NEAR_UNITS: ReadonlySet<string> = new Set(["lot_cafe_room"]);
+export const WINDOW_VIEW_NEAR_MARGIN = 1.6;
+
+export function windowViewProxy(room: LotRoom): WindowViewProxy {
+  const unit = room.unit.id;
+  const size = room.unit.interior.size;
+  const m = WINDOW_VIEW_NEAR_MARGIN;
+  return {
+    floor: WINDOW_VIEW_FLOOR[unit] ?? 0,
+    near: WINDOW_VIEW_NEAR_UNITS.has(unit) ? [-m, size.x + m, -m, size.z + m] : undefined,
+  };
+}
+
+/**
+ * A room's night lamps that stay dark (their `lotnight__` glow nodes are dropped at load: no glow core, no halo, day or night).
+ * The 대웅전's 연등 (owner 2026-11-29: "다 켜져있는데 다른 각도에서 보면 가까운 등은 꺼져있는걸로 보여. 그냥 등에 불은 다 끄도록
+ * 하자"): the glow cores inside the paper buds showed through from afar, while from the side a near bud's paper hid its core — lit
+ * and unlit at once. Now every 연등 is an unlit paper lantern, shaded by the hall's own light like the rest of it.
+ */
+export const ROOM_LIGHTS_OFF: Readonly<Record<string, RegExp>> = { lot_temple_hall: /^lotnight__lot_temple_hall_lanterns/ };
+
 export const ROOM_GRADE: Readonly<Record<string, readonly [number, number, number]>> = { lot_chapel_nave: [0.80, 0.93, 1.18] };
+
+/**
+ * Rooms whose seams let the village's sky through (sweep 2026-11-28, the chapel: a pale blue-white strip between the checker floor and
+ * the entrance wall under the door, pale voids beside the chancel platform, white sparkles along the pointed door arch where the
+ * arch's polygon corners do not quite meet the wall): a backstop the size of the room — the floor carried on under the walls (a hair
+ * below the real one) and a wall round the outside of the walls and over the vault — drawn in the room's own floor and wall
+ * materials and light (each takes the colour and the baked light of the shell's surface at `floorAt` / `wallAt`), so a crack shows
+ * marble or stone, never the sky. One mesh, two draws, 12 triangles.
+ */
+export const ROOM_BACKSTOP: Readonly<Record<string, { floor: string; wall: string; floorAt: readonly [number, number]; wallAt: readonly [number, number, number]; margin: number }>> = {
+  lot_chapel_nave: { floor: "LM_chapel_floor", wall: "LM_chapel_stone", floorAt: [4.7, 0.6], wallAt: [3.0, 1.2, 0.0], margin: 0.9 },
+};
+
+function addBackstop(scene: Object3D, unit: string, origin: { x: number; z: number }, size: { x: number; z: number }, height: number): Mesh | null {
+  const spec = ROOM_BACKSTOP[unit];
+  const shell = scene.getObjectByName(`lotroom__${unit}_shell`);
+  if (!spec || !shell) return null;
+  // (a glTF mesh of several materials loads as a group of one mesh per material)
+  const parts: Mesh[] = [];
+  shell.traverse((o) => {
+    if (isMesh(o)) parts.push(o);
+  });
+  // the shell vertex of a material nearest a room-frame point: its colour, its baked-light texel, its mesh
+  const sample = (name: string, at: readonly [number, number, number]) => {
+    let best: { i: number; d: number; mesh: Mesh; mat: Material } | null = null;
+    const v = new Vector3();
+    for (const part of parts) {
+      const mats = matsOf(part);
+      const g = part.geometry;
+      const pos = g.getAttribute("position");
+      const idx = g.getIndex();
+      const groups = g.groups.length ? g.groups : [{ start: 0, count: idx ? idx.count : pos.count, materialIndex: 0 }];
+      part.updateWorldMatrix(true, false);
+      for (const gr of groups) {
+        const mat = mats[gr.materialIndex ?? 0];
+        if (!mat || mat.name !== name) continue;
+        for (let t = gr.start; t < gr.start + gr.count; t++) {
+          const i = idx ? idx.getX(t) : t;
+          v.fromBufferAttribute(pos, i).applyMatrix4(part.matrixWorld);
+          const d = Math.hypot(v.x - origin.x - at[0], v.y - at[1], v.z - origin.z - at[2]);
+          if (!best || d < best.d) best = { i, d, mesh: part, mat };
+        }
+      }
+    }
+    return best;
+  };
+  const f = sample(spec.floor, [spec.floorAt[0], 0, spec.floorAt[1]]);
+  const w = sample(spec.wall, spec.wallAt);
+  if (!f || !w) return null;
+  const host = f.mesh;
+  const inv = host.matrixWorld.clone().invert();
+  const col = host.geometry.getAttribute("color");
+  const uv1 = host.geometry.getAttribute("uv1");
+  const colW = w.mesh.geometry.getAttribute("color");
+  const uv1W = w.mesh.geometry.getAttribute("uv1");
+  // both must carry the same attributes as the host (one geometry): else the plain material's way
+  if (!!col !== !!colW || !!uv1 !== !!uv1W || (col && colW && col.itemSize !== colW.itemSize)) return null;
+  const m = spec.margin;
+  const x0 = origin.x - m, x1 = origin.x + size.x + m, z0 = origin.z - m, z1 = origin.z + size.z + m;
+  const y0 = -0.006, y1 = height + m;
+  // quads (counter-clockwise seen from inside), their inward normal, the surface they copy
+  const quads: Array<{ p: number[][]; n: number[]; floor: boolean }> = [
+    { p: [[x0, y0, z0], [x0, y0, z1], [x1, y0, z1], [x1, y0, z0]], n: [0, 1, 0], floor: true },
+    { p: [[x0, 0, z0], [x1, 0, z0], [x1, y1, z0], [x0, y1, z0]], n: [0, 0, 1], floor: false },
+    { p: [[x1, 0, z1], [x0, 0, z1], [x0, y1, z1], [x1, y1, z1]], n: [0, 0, -1], floor: false },
+    { p: [[x0, 0, z1], [x0, 0, z0], [x0, y1, z0], [x0, y1, z1]], n: [1, 0, 0], floor: false },
+    { p: [[x1, 0, z0], [x1, 0, z1], [x1, y1, z1], [x1, y1, z0]], n: [-1, 0, 0], floor: false },
+    { p: [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], n: [0, -1, 0], floor: false },
+  ];
+  const P: number[] = [], N: number[] = [], U: number[] = [], C: number[] = [], L: number[] = [], I: number[] = [];
+  const v = new Vector3();
+  const nm = new Vector3();
+  for (const q of quads) {
+    const base = P.length / 3;
+    const src = q.floor ? { i: f.i, col, uv1 } : { i: w.i, col: colW, uv1: uv1W };
+    for (const c of q.p) {
+      v.set(c[0]!, c[1]!, c[2]!).applyMatrix4(inv);
+      P.push(v.x, v.y, v.z);
+      nm.set(q.n[0]!, q.n[1]!, q.n[2]!).transformDirection(inv);
+      N.push(nm.x, nm.y, nm.z);
+      // metre UVs (the library sets' tiling): the floor and the top by x, z; a wall by its run and its height
+      U.push(q.n[0] !== 0 ? c[2]! : c[0]!, q.n[1] !== 0 ? c[2]! : c[1]!);
+      if (src.col) for (let k = 0; k < src.col.itemSize; k++) C.push(src.col.getComponent(src.i, k));
+      if (src.uv1) L.push(src.uv1.getX(src.i), src.uv1.getY(src.i));
+    }
+    I.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  }
+  const bg = new BufferGeometry();
+  bg.setAttribute("position", new Float32BufferAttribute(P, 3));
+  bg.setAttribute("normal", new Float32BufferAttribute(N, 3));
+  bg.setAttribute("uv", new Float32BufferAttribute(U, 2));
+  if (col) bg.setAttribute("color", new Float32BufferAttribute(C, col.itemSize));
+  if (uv1) bg.setAttribute("uv1", new Float32BufferAttribute(L, 2));
+  bg.setIndex(I);
+  bg.addGroup(0, 6, 0);
+  bg.addGroup(6, 30, 1);
+  const mesh = new Mesh(bg, [f.mat, w.mat]);
+  mesh.name = `lotroom__${unit}_backstop`;
+  mesh.matrix.copy(host.matrix);
+  mesh.matrixAutoUpdate = false;
+  mesh.raycast = () => {};
+  host.parent?.add(mesh);
+  return mesh;
+}
 
 const ROOM_LIGHTS: Record<string, RoomLights> = {
   lot_school_class: { ambient: ["#fff4e6", 0.55, 0.28], points: [[5.2, 3.2, 5, "#fff1dc", 6, 9], [10.4, 3.2, 5, "#fff1dc", 6, 9]], spots: [] },
@@ -407,6 +549,7 @@ const ROOM_LIGHTS: Record<string, RoomLights> = {
   lot_library_reading: { fire: [6.7, 0.61, 9.93], ambient: ["#fff0dc", 0.5, 0.24], points: [[4.5, 4.2, 5.5, "#ffd9a6", 7, 9], [9, 4.2, 5.5, "#ffd9a6", 7, 9]], spots: [] },
   lot_chapel_nave: {
     fire: [4.7, 1.6, 11.9],
+    fireLift: 0.9,
     ambient: ["#f3efe9", 0.6, 0.35],
     points: [[4.7, 3.9, 5.1, "#ffdcb4", 9, 9], [4.7, 3.9, 8.5, "#ffdcb4", 9, 9], [4.7, 5.3, 1.4, "#ffe0b8", 2.5, 6]],
     spots: [[4.7, 7.0, 9.4, 4.7, 2.2, 12.6, "#ffe0b8", 60], [3.2, 5.2, 7.25, 0.6, 1.75, 9.85, "#ffe4c4", 30], [6.2, 5.2, 7.25, 8.8, 1.75, 9.85, "#ffe4c4", 30]],
@@ -498,7 +641,7 @@ function roomLamps(room: LotRoom, phone: boolean, fireAt: Vector3 | null): RoomL
   }
   if (fireAt) {
     lamps.fire = lamps.base.length;
-    add({ x: fireAt.x, z: fireAt.z }, fireAt.y, "#ff9a4a", FIRE_INTENSITY, 6, new Vector4(0, -1, 0, -2));
+    add({ x: fireAt.x, z: fireAt.z }, fireAt.y + (L?.fireLift ?? 0), "#ff9a4a", FIRE_INTENSITY, 6, new Vector4(0, -1, 0, -2));
   }
   return lamps;
 }
@@ -549,6 +692,11 @@ const LAMP_FRAG = /* glsl */ `#include <lights_fragment_end>
     // (a broad lobe: the lamps' intensities are tuned for diffuse light, and a sharp GGX peak from them bloomed the whole altar)
     rSpec += rIn * BRDF_GGX( Ln, rV, rN, rLobe ) * ( 0.35 * metalnessFactor );
   }
+#ifdef PEND_TAGGED
+  // (a pendant's own share of the lamps: roomPendants.ts PendantFades.lamp)
+  rSum *= mix( 1.0, uPendLamp, vPendTag );
+  rSpec *= mix( 1.0, uPendLamp, vPendTag );
+#endif
   reflectedLight.directDiffuse += rSum * material.diffuseContribution * RECIPROCAL_PI;
   reflectedLight.directSpecular += rSpec;
 }`;
@@ -682,6 +830,8 @@ export interface LoadedRoom {
   glass: Array<{ m: MeshStandardMaterial; day: number; night: number }>;
   fire: ShaderMaterial | null;
   fireLight: Vector3 | null;
+  /** The room's candles drawn lit (LIT_CANDLE_ROOMS: the hall's flame look in place of the kit's faint cards), or null. */
+  candles: LotCandles | null;
   lamps: RoomLamps;
   /** The baked light's day/night mix (null: the room has no lightmap, or the phone's file). */
   lightmap: { mix: { value: number } } | null;
@@ -692,6 +842,8 @@ export interface LoadedRoom {
    */
   readonly solid: SolidIndex;
   stats: { triangles: number; draws: number; sacred: number; sacredTriangles: number; file: string; phone: boolean };
+  /** The hanging lamps that fade out of the camera's way (roomPendants.ts): their fades and globes (game frame), or null. */
+  pendants: { fades: PendantFades; centres: Array<{ x: number; y: number; z: number; r: number }>; tagged: number } | null;
 }
 
 function isMesh(o: Object3D): o is Mesh {
@@ -831,7 +983,7 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
           gm.side = DoubleSide;
         }
       } else if (spec?.kind === "garden") {
-        const b = gardenWindow([own[src.name], ...viewMaps], view, room.origin, 1 / LOT_ROOM_LIGHT.exposure);
+        const b = gardenWindow([own[src.name], ...viewMaps], view, room.origin, 1 / LOT_ROOM_LIGHT.exposure, windowViewProxy(room));
         screens.push(b);
         m = b;
       } else if (spec?.kind === "screen") {
@@ -882,7 +1034,7 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
     let draws = 0;
     const drop: Object3D[] = [];
     scene.traverse((o) => {
-      if (o.name.startsWith("col__")) {
+      if (o.name.startsWith("col__") || ROOM_LIGHTS_OFF[unit]?.test(o.name)) {
         drop.push(o);
         return;
       }
@@ -905,6 +1057,14 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
       draws += matsOf(o).length;
     });
     for (const o of drop) o.parent?.remove(o);
+    // the chapel's seams: a floor under the floor, a wall round the walls (ROOM_BACKSTOP)
+    const backstop = addBackstop(scene, unit, (extras as { origin?: { x: number; z: number } }).origin ?? { x: 0, z: 0 }, room.unit.interior.size, room.unit.interior.ceiling);
+    if (backstop) {
+      triangles += 12;
+      draws += 2;
+    }
+    // the classroom's face-out picture books: turned to the room, each on an oak book stand (roomDisplayBooks.ts)
+    standDisplayBooks(scene, unit, (extras as { origin?: { x: number; z: number } }).origin ?? { x: 0, z: 0 });
 
     // the sacred props at their anchors
     let sacredTriangles = 0;
@@ -978,6 +1138,23 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
     const fireNode = scene.getObjectByName(`fire__${unit}_light`);
     const fireAt = fireNode ? new Vector3().setFromMatrixPosition(fireNode.matrixWorld).add(new Vector3(room.shift.x, 0, room.shift.z)) : null;
     const lamps = roomLamps(room, phone, fireAt);
+    // the classroom's pendants and the 대웅전's 연등: faded out of the camera's way; the classroom's night shells shaded round (roomPendants.ts)
+    let pendants: LoadedRoom["pendants"] = null;
+    // the opal globes' night shells shaded round (the classroom's, the café's)
+    if (OPAL_GLOW_UNITS.has(unit)) patchOpalGlow(glow);
+    const hung = ROOM_PENDANTS[unit];
+    if (hung) {
+      const fades = pendantFades();
+      fades.lamp.value = PENDANT_LAMP_SHARE[unit] ?? 1;
+      const origin = (extras as { origin?: { x: number; z: number } }).origin ?? { x: 0, z: 0 };
+      const tagged = tagRoomPendants(scene, hung, origin, room.unit.interior.ceiling, ROOM_PENDANT_PARTS[unit] ?? { materials: new Set() });
+      for (const o of tagged) for (const m of matsOf(o)) patchPendantFade(m, fades);
+      const centres = hung.map((p) => {
+        const g = lotRoomPoint(room, p.x, p.z);
+        return { x: g.x, y: p.y, z: g.z, r: p.r };
+      });
+      pendants = { fades, centres, tagged: tagged.length };
+    }
     scene.traverse((o) => {
       if (!isMesh(o)) return;
       for (const m of matsOf(o)) if ((m as MeshStandardMaterial).isMeshStandardMaterial) patchRoomLamps(m as MeshStandardMaterial, lamps);
@@ -1018,6 +1195,11 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
     root.add(scene);
     root.position.set(room.shift.x, 0, room.shift.z);
     root.updateMatrixWorld(true);
+    const candles = fire && LIT_CANDLE_ROOMS.has(unit) ? buildLotCandles(root, fire) : null;
+    if (candles) {
+      root.add(candles.group);
+      draws += 3;
+    }
     // the camera's and the seat framing's solid model: the drawn room (its glass is no wall: the stained glass is in it)
     const b = room.bounds;
     let solidIndex: SolidIndex | null = null;
@@ -1051,7 +1233,9 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
       glass,
       fire,
       fireLight,
+      candles,
       lamps,
+      pendants,
       get solid() {
         return solid();
       },
@@ -1067,6 +1251,7 @@ function disposeRoom(r: LoadedRoom): void {
     if (isMesh(o)) o.geometry.dispose();
   });
   for (const m of r.materials) m.dispose();
+  r.candles?.dispose();
   disposeLoadedLots({ textures: r.own });
   r.bank.dispose();
 }
@@ -1195,8 +1380,22 @@ declare global {
   }
 }
 
-/** The arrival camera: among 24 directions within 65° of straight behind, the one with the longest clear arm (the houses' rule). */
-export function arrivalYaw(solid: SolidIndex, x: number, z: number, bodyYaw: number, wanted: number): number {
+/**
+ * The arrival camera: among 24 directions within 65° of straight behind, the one with the longest clear arm (the houses' rule). The arm
+ * is clear up to the first solid triangle (`segmentHit`: metres) and inside the room's walls less the spring arm's pad: the walls' boxes
+ * hold the camera where the drawn room may not (fix 2026-11-29: the door's opening has no triangle, so the arm straight out of the door
+ * read as clear to infinity — it always won, and the camera then stopped on the door wall's box 1.3 m behind the head: the library's
+ * phone arrival showed the back of the avatar's head over the bottom third of the screen).
+ */
+export function arrivalYaw(
+  solid: SolidIndex,
+  x: number,
+  z: number,
+  bodyYaw: number,
+  wanted: number,
+  bounds?: { minX: number; maxX: number; minZ: number; maxZ: number },
+  pad = 0.3,
+): number {
   const pitch = 0.55;
   const behind = normalizeAngle(bodyYaw + Math.PI);
   const y = HEAD_HEIGHT + wanted * Math.sin(pitch);
@@ -1205,7 +1404,14 @@ export function arrivalYaw(solid: SolidIndex, x: number, z: number, bodyYaw: num
   for (let k = 0; k < 24; k++) {
     const yaw = normalizeAngle(behind + ((k - 12) * 2 * Math.PI) / 24);
     if (Math.abs(normalizeAngle(yaw - behind)) > (65 * Math.PI) / 180) continue; // (the room stays in front: never a side wall's view)
-    const clear = solid.segmentHit(x, HEAD_HEIGHT, z, x + Math.sin(yaw) * h, y, z + Math.cos(yaw) * h) * wanted;
+    const dx = Math.sin(yaw);
+    const dz = Math.cos(yaw);
+    let clear = Math.min(wanted, solid.segmentHit(x, HEAD_HEIGHT, z, x + dx * h, y, z + dz * h));
+    if (bounds) {
+      const tx = dx > 1e-6 ? (bounds.maxX - pad - x) / dx : dx < -1e-6 ? (bounds.minX + pad - x) / dx : Infinity;
+      const tz = dz > 1e-6 ? (bounds.maxZ - pad - z) / dz : dz < -1e-6 ? (bounds.minZ + pad - z) / dz : Infinity;
+      clear = Math.min(clear, Math.max(0, Math.min(tx, tz)) / Math.cos(pitch));
+    }
     if (clear > best.clear + 0.15 || (Math.abs(clear - best.clear) <= 0.15 && Math.abs(normalizeAngle(yaw - behind)) < Math.abs(normalizeAngle(best.yaw - behind)))) best = { yaw, clear };
   }
   return best.yaw;
@@ -1295,7 +1501,7 @@ export function LotRoomArea({ area, pose }: { area: string; pose: Pose }) {
     const offSight = setSeatSightBlocker((fx, fy, fz, tx, ty, tz) => solid.segmentBlocked(fx, fy, fz, tx, ty, tz, 0.35));
     const offSpot = setSeatSpotBlocker((x, y, z) => solid.underHung(x, y, z, 2.6, 1.0, 0.25) || solid.nearSolid(x, y, z, 0.3));
     const offCamera = setCameraSolids(solid);
-    viewState.orbitGoal = { yaw: arrivalYaw(solid, pose.x, pose.z, pose.yaw, CAMERA.distance), pitch: 0.55 };
+    viewState.orbitGoal = { yaw: arrivalYaw(solid, pose.x, pose.z, pose.yaw, CAMERA.distance, room.bounds), pitch: 0.55 };
     return () => {
       live = false;
       offSight();
@@ -1330,6 +1536,7 @@ export function LotRoomArea({ area, pose }: { area: string; pose: Pose }) {
         lightpools: loaded.lightpools.length,
         glass: loaded.glass.length,
         screens: loaded.screens.length,
+        pendants: loaded.pendants ? { tagged: loaded.pendants.tagged, fades: [...loaded.pendants.fades.value] } : null,
       };
     };
     return () => {
@@ -1338,12 +1545,14 @@ export function LotRoomArea({ area, pose }: { area: string; pose: Pose }) {
   }, [loaded, room, phone]);
 
   const colour = useRef(new Color()).current;
-  useFrame(({ clock }) => {
+  useFrame(({ clock, camera: cam }, dt) => {
     if (!loaded || !lights) return;
+    if (loaded.pendants) drivePendantFades(loaded.pendants.fades, loaded.pendants.centres, cam.position, pose.x, pose.z, HEAD_HEIGHT, dt);
     const o = dayNight.outdoor;
     const day = Math.max(0, Math.min(1, 1 - o.night));
     const t = clock.elapsedTime;
     if (loaded.fire) loaded.fire.uniforms.uTime!.value = t;
+    loaded.candles?.update(t, cam);
     // the coloured sun on the floor, the glass's glow and the view behind the windows follow the daylight outside
     for (const m of loaded.lightpools) m.color.setScalar(0.9 * day * day);
     for (const g of loaded.glass) g.m.emissiveIntensity = g.night + (g.day - g.night) * day;
