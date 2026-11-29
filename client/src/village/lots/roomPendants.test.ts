@@ -90,7 +90,7 @@ describe("room pendants (camera-blocking lamps, sweep 2026-11-28)", () => {
     const fades = pendantFades();
     patchPendantFade(m, fades);
     patchPendantFade(m, fades);
-    expect(m.customProgramCacheKey()).toMatch(/\|pendfade$/);
+    expect(m.customProgramCacheKey()).toMatch(/\|pendfade2$/);
     const shader = {
       uniforms: {} as Record<string, unknown>,
       vertexShader: "void main() {\n#include <project_vertex>\n}",
@@ -98,6 +98,8 @@ describe("room pendants (camera-blocking lamps, sweep 2026-11-28)", () => {
     };
     m.onBeforeCompile(shader as never, null as never);
     expect(shader.uniforms.uPendFade).toBe(fades);
+    expect(shader.uniforms.uPendLamp).toBe(fades.lamp);
+    expect(shader.fragmentShader).toContain("#define PEND_TAGGED");
     expect(shader.vertexShader).toContain("attribute float aPend;");
     expect(shader.vertexShader.match(/#include <project_vertex>/g)).toHaveLength(1);
     expect(shader.fragmentShader).toContain("discard");
