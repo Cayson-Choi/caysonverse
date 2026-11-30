@@ -40,9 +40,13 @@ const screenAt = (p, x, y, z) =>
   );
 const tapAt = (p, x, y) => (p.touch ? p.page.touchscreen.tap(x, y) : p.page.mouse.click(x, y));
 const stickPush = async (p, dy, ms) => {
-  await touchDown(p, 90, 650);
+  // the stick is fixed (owner 2026-11-27) and reads from its own centre, not from the press point
+  const b = await p.page.locator(".cv-stick-base").boundingBox();
+  const x = b.x + b.width / 2;
+  const y = b.y + b.height / 2;
+  await touchDown(p, x, y);
   for (let i = 1; i <= 6; i++) {
-    await touchMoveTo(p, 90, 650 + (dy * i) / 6);
+    await touchMoveTo(p, x, y + (dy * i) / 6);
     await sleep(16);
   }
   await sleep(ms);
