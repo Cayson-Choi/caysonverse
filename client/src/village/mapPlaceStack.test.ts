@@ -21,36 +21,31 @@ describe("the picked place's label is remounted when it is picked (drei writes z
   });
 });
 
-describe("chipSpot: a map chip keeps clear of the other chips and the HUD (fix/flows-1129)", () => {
-  const box = (left: number, top: number, w: number, h: number) => ({ left, top, right: left + w, bottom: top + h });
-  it("stays where it is when nothing is in the way", async () => {
-    const { chipSpot, CHIP_GAP_FINE } = await import("./mapPlaceStack");
-    expect(chipSpot(box(100, 100, 80, 30), [box(300, 100, 80, 30)], 1280, 800, CHIP_GAP_FINE)).toEqual({ dx: 0, dy: 0 });
+describe("revealScales: names fixed on their places (owner 2026-11-30)", () => {
+  it("no two shown names overlap at any zoom, and a shown name stays while zooming in", async () => {
+    const { revealScales, clashes, CHIP_GAP_COARSE } = await import("./mapPlaceStack");
+    const { MAP_PLACES } = await import("./villagePlaces");
+    const { byLabelPriority } = await import("./mapLabelLod");
+    const chips = byLabelPriority(MAP_PLACES).map((m) => ({ ...m.label, w: 24 + 12 * m.name.length, h: 24 }));
+    const min = revealScales(chips, CHIP_GAP_COARSE);
+    expect(min[0]).toBe(0);
+    for (let s = 0.5; s < 12; s += 0.1) {
+      const shown = chips.filter((_, i) => s >= min[i]!).map((c) => ({ left: c.x * s - c.w / 2, right: c.x * s + c.w / 2, top: c.z * s - c.h / 2, bottom: c.z * s + c.h / 2 }));
+      for (let a = 0; a < shown.length; a++) for (let b = 0; b < a; b++) expect(clashes(shown[a]!, shown[b]!, { x: 1.9, y: 1.9 })).toBe(false);
+    }
+    expect(Math.max(...min)).toBeLessThan(7); // every name has room at the closest zoom (a 390 px phone: 7 px per metre)
   });
-  it("케이슨랜드 under the PC's chat bar steps up above it, a little way only", async () => {
-    const { chipSpot, CHIP_GAP_FINE } = await import("./mapPlaceStack");
-    const chip = box(329, 744, 106, 30);
-    const chat = box(374, 742, 490, 36);
-    const s = chipSpot(chip, [chat], 1280, 800, CHIP_GAP_FINE) ?? chipSpot(chip, [chat], 1280, 800, CHIP_GAP_FINE, true)!;
-    expect(s).not.toBeNull();
-    expect(chip.bottom + s.dy).toBeLessThanOrEqual(chat.top - CHIP_GAP_FINE.y);
-    expect(Math.abs(s.dy)).toBeLessThanOrEqual(40);
-  });
-  it("a house beside another moves a short step instead of losing its name; boxed in, nowhere (null)", async () => {
-    const { chipSpot, CHIP_GAP_FINE } = await import("./mapPlaceStack");
-    const s = chipSpot(box(260, 551, 73, 26), [box(312, 551, 73, 26)], 1280, 800, CHIP_GAP_FINE);
-    expect(s).not.toBeNull();
-    const around = [-80, 0, 80].flatMap((dx) => [-60, -30, 0, 30, 60].map((dy) => box(260 + dx, 551 + dy, 73, 26)));
-    expect(chipSpot(box(260, 551, 73, 26), around, 1280, 800, CHIP_GAP_FINE)).toBeNull();
-  });
-  it("a phone keeps 12 px between chips (their 48 px presses never overlap); never off the screen", async () => {
-    const { chipSpot, CHIP_GAP_COARSE } = await import("./mapPlaceStack");
-    const s = chipSpot(box(100, 450, 80, 36), [box(100, 400, 80, 36)], 375, 812, CHIP_GAP_COARSE)!;
-    expect(450 + s.dy - (400 + 36)).toBeGreaterThanOrEqual(12);
-    // at the top edge with a chip below it: no step up off the screen, so one down past the other or aside
-    expect(chipSpot(box(100, 4, 80, 36), [box(100, 4, 80, 36)], 375, 812, CHIP_GAP_COARSE)).toBeNull(); // no half step clears it
-    const t = chipSpot(box(100, 4, 80, 36), [box(100, 4, 80, 36)], 375, 812, CHIP_GAP_COARSE, true)!;
-    expect(t.dy).toBeGreaterThan(0);
+});
+
+describe("meTagAmong: the tag keeps off the names where it can", () => {
+  it("above when free, below when a name is above, the least covered side when all are taken", async () => {
+    const { meTagAmong } = await import("./mapPlaceStack");
+    const box = (x: number, y: number, w: number, h: number) => ({ left: x, right: x + w, top: y, bottom: y + h });
+    const at = (chips: ReturnType<typeof box>[]) => meTagAmong(200, 400, 14, 60, 20, [], chips, 390, 844);
+    expect(at([]).y).toBeLessThan(400);
+    expect(at([box(180, 360, 40, 24)]).y).toBeGreaterThan(400);
+    const full = [box(150, 350, 100, 34), box(217, 380, 90, 40), box(90, 380, 93, 40)];
+    expect(at([...full, box(225, 432, 40, 24)]).y).toBeGreaterThan(400);
   });
 });
 
@@ -82,33 +77,5 @@ describe("the '내 위치' tag touches its marker (owner review 2026-11-29: 80 p
     expect(p.y).toBe(440);
     expect(p.x - 33).toBeGreaterThanOrEqual(62);
     expect(p.x - 33).toBeLessThan(110);
-  });
-});
-
-describe("nearSpot: a name tries every spot around its place before it waits (phone review 2026-11-29)", () => {
-  const box = (left: number, top: number, w: number, h: number) => ({ left, top, right: left + w, bottom: top + h });
-  const hit = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-  it("boxed in where chipSpot gives up, a clear spot within reach of its point", async () => {
-    const { chipSpot, nearSpot, clashes, CHIP_GAP_COARSE, NEAR_REACH_PX } = await import("./mapPlaceStack");
-    const chip = box(150, 400, 90, 36);
-    // the '내 위치' tag right on it, neighbours on both sides and below: only the room above-left is free
-    const taken = [box(160, 395, 70, 26), box(250, 390, 110, 36), box(30, 400, 110, 36), box(130, 450, 140, 36)];
-    expect(chipSpot(chip, taken, 390, 844, CHIP_GAP_COARSE)).toBeNull();
-    const s = nearSpot(chip, taken, 390, 844, CHIP_GAP_COARSE)!;
-    expect(s).not.toBeNull();
-    const r = box(150 + s.dx, 400 + s.dy, 90, 36);
-    expect(taken.some((d) => clashes(r, d, CHIP_GAP_COARSE))).toBe(false);
-    // its place's point (the chip's centre at rest) is at most NEAR_REACH_PX from the moved chip
-    const px = 195;
-    const py = 418;
-    const ox = Math.max(0, r.left - px, px - r.right);
-    const oy = Math.max(0, r.top - py, py - r.bottom);
-    expect(Math.hypot(ox, oy)).toBeLessThanOrEqual(NEAR_REACH_PX);
-    expect(hit(r, box(4, 4, 382, 836))).toBe(true);
-  });
-  it("where it rests when that is clear; null when nothing within reach is", async () => {
-    const { nearSpot, CHIP_GAP_COARSE } = await import("./mapPlaceStack");
-    expect(nearSpot(box(150, 400, 90, 36), [], 390, 844, CHIP_GAP_COARSE)).toEqual({ dx: 0, dy: 0 });
-    expect(nearSpot(box(150, 400, 90, 36), [box(0, 200, 390, 400)], 390, 844, CHIP_GAP_COARSE)).toBeNull();
   });
 });

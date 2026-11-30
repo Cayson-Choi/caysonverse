@@ -29,6 +29,7 @@ function mat(ref: { current: Material | null }) {
 export function OverviewMarker({ pose }: { pose: Pose }) {
   const ref = useRef<Group>(null);
   const tagRef = useRef<HTMLDivElement>(null);
+  const dotRef = useRef<HTMLDivElement>(null);
   const discMat = useRef<Material | null>(null);
   const ringMat = useRef<Material | null>(null);
   const rippleMesh = useRef<Mesh>(null);
@@ -43,6 +44,7 @@ export function OverviewMarker({ pose }: { pose: Pose }) {
     const show = viewState.ovBlend > OV_VIS_BLEND;
     g.visible = show;
     if (tagRef.current) tagRef.current.style.display = show ? "" : "none";
+    if (dotRef.current) dotRef.current.style.display = show ? "" : "none";
     if (!show) return;
     g.position.set(pose.x, 0, pose.z);
     const cam = state.camera as PerspectiveCamera;
@@ -52,6 +54,7 @@ export function OverviewMarker({ pose }: { pose: Pose }) {
     const t = state.clock.elapsedTime;
     const o = blinkOpacity(t);
     if (discMat.current) discMat.current.opacity = o;
+    if (dotRef.current) dotRef.current.style.opacity = String(o);
     if (ringMat.current) ringMat.current.opacity = o;
     const p = ripplePhase(t);
     if (rippleMesh.current) rippleMesh.current.scale.setScalar(0.9 + p * 1.1);
@@ -82,7 +85,10 @@ export function OverviewMarker({ pose }: { pose: Pose }) {
         <circleGeometry args={[0.22, 24]} />
         <meshBasicMaterial color="#ffffff" transparent opacity={1} side={DoubleSide} depthTest={false} toneMapped={false} />
       </mesh>
-      <Html center zIndexRange={[16, 0]} style={{ pointerEvents: "none" }}>
+      <Html center zIndexRange={[16, 14]} style={{ pointerEvents: "none" }}>
+        <div ref={dotRef} className="cv-map-me-dot" style={{ display: "none" }} />
+      </Html>
+      <Html center zIndexRange={[16, 14]} style={{ pointerEvents: "none" }}>
         <div ref={tagRef} className="cv-map-me" style={{ display: "none" }}>
           내 위치
         </div>

@@ -2,7 +2,7 @@
  * Which place names the map shows at each zoom step (owner 2026-11-29: "제일 작게 보일 때는 중요한 건물 일부만 이름표가 보이고 확대할수록
  * 이름표가 더 보이는 걸로"). One table, easy to change:
  *  - `minStep`: the zoom step (game/overviewZoom.ts: 0 = the whole map, each + press one more) from which the name shows;
- *  - `priority`: where two names would sit on each other, the lower number keeps its place (the other moves aside or waits);
+ *  - `priority`: where two names would sit on each other, the lower number shows (the other waits for a closer zoom);
  *  - `important`: one of the names the whole map shows.
  * A place not in the table (a new one) shows from DEFAULT_MIN_STEP with the lowest priority.
  */
@@ -21,14 +21,14 @@ export const MAP_LABEL_LOD: readonly MapLabelLod[] = Object.freeze([
   important("plaza", "광장", 1),
   important("memorial", "추모관", 2),
   important("lot_gate", "케이슨랜드", 3),
-  important("busstop", "버스정류장", 4),
-  important("lake", "케이슨 낚시터", 5),
-  important("cafe", "카페", 6),
-  important("lot_school", "학교", 7),
-  important("lot_library", "도서관", 8),
-  important("lot_chapel", "성당", 9),
-  important("lot_church", "교회", 10),
-  important("lot_temple", "절", 11),
+  important("lake", "케이슨 낚시터", 6),
+  important("cafe", "카페", 4),
+  important("lot_school", "학교", 5),
+  important("lot_library", "도서관", 7),
+  important("lot_chapel", "성당", 8),
+  important("lot_church", "교회", 9),
+  important("lot_temple", "절", 10),
+  important("busstop", "버스정류장", 11),
   minor("waterfall", "폭포", 1, 20),
   ...Array.from({ length: 10 }, (_, k) => minor(`house_${k + 1}`, `${k + 1}번 집`, 1, 30 + k)),
 ]);

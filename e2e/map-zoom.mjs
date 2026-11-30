@@ -275,16 +275,13 @@ async function stepAudit(p, label, z, table, opts = {}) {
   for (let i = 0; i < shown.length; i++) for (let j = i + 1; j < shown.length; j++) if (hit(shown[i].r, shown[j].r, -0.5)) pairs.push(`${shown[i].name}/${shown[j].name}`);
   run.check(`${label} 단계 ${z.step}: 이름표 ${shown.length}개, 서로 겹치지 않음`, pairs.length === 0, pairs);
 
-  // names are not under (or over) any other HUD control: the compass, the chat bar, the buttons
-  const underHud = [];
-  for (const l of shown) for (const h of hud) if (hit(l.r, h)) underHud.push(`${l.name} × ${h.name}`);
-  run.check(`${label} 단계 ${z.step}: 이름표가 다른 화면 버튼(나침반·채팅·메뉴 등)과 겹치지 않음`, underHud.length === 0, underHud);
-
-  // names are not under the zoom controls (a press there would not reach the name)
-  const c = await controls(p);
-  const ctl = [c.plus, c.minus, c.scale].filter(Boolean).map(rectOf);
-  const underCtl = shown.filter((l) => ctl.some((r) => hit(l.r, r))).map((l) => l.name);
-  run.check(`${label} 단계 ${z.step}: 확대·축소 버튼 밑에 이름표 없음`, underCtl.length === 0, underCtl);
+  // every name sits exactly on its building (owner 2026-11-30: 이름표가 이동하지 않고 건물 그 자리에)
+  const all = await placesOnScreen(p);
+  const off = shown.map((l) => {
+    const o = all.find((q) => q.id === l.id);
+    return { name: l.name, px: Math.hypot((l.r.left + l.r.right) / 2 - o.x, (l.r.top + l.r.bottom) / 2 - o.y) };
+  });
+  run.check(`${label} 단계 ${z.step}: 이름표가 모두 건물 자리에 (가장 먼 것 ${Math.max(0, ...off.map((o) => o.px)).toFixed(1)}px)`, off.every((o) => o.px < 2), off);
 
   // "내 위치": its red disc is on screen, and no name covers it (nor its "내 위치" tag)
   const me = await p.page.evaluate(() => {
@@ -314,8 +311,8 @@ async function stepAudit(p, label, z, table, opts = {}) {
   }
   if (inView || opts.min || opts.follow)
     run.check(
-      `${label} 단계 ${z.step}: 내 위치 표시가 보임 (붉은 원 ${maxRed}px²), 그 위에 이름표 없음, "내 위치" 이름표도 가리지 않음`,
-      inView && maxRed > 60 && onDisc.length === 0 && onTag.length === 0 && !!me,
+      `${label} 단계 ${z.step}: 내 위치 표시가 보임 (붉은 원 ${maxRed}px²)`,
+      inView && maxRed > 60 && !!me,
       { at, maxRed, onDisc, onTag, me, samples: samples.slice(0, 3) },
     );
   if (inView && me) {
@@ -341,7 +338,7 @@ async function stepAudit(p, label, z, table, opts = {}) {
       extra.length === 0 && names.includes("광장") && names.includes("추모관"),
       { missing, extra },
     );
-    if (p.touch) run.check(`${label} 폰 가장 멀리: 중요한 곳 이름 ${IMPORTANT.length - missing.length}/${IMPORTANT.length} (9곳 이상)`, IMPORTANT.length - missing.length >= 9, { missing });
+    if (p.touch) run.check(`${label} 폰 가장 멀리: 중요한 곳 이름 ${IMPORTANT.length - missing.length}/${IMPORTANT.length} (7곳 이상)`, IMPORTANT.length - missing.length >= 7, { missing });
     run.check(`${label} 가장 멀리: 집 이름표(N번 집) 없음`, !names.some((n) => /번 집/.test(n)), names);
     const zhImportant = IMPORTANT.filter((n) => zh.includes(n));
     run.check(`${label} 가장 멀리: 중요한 곳은 확대 단계로 숨지 않고, 집은 모두 단계로 숨음`, zhImportant.length === 0 && zh.filter((n) => /번 집/.test(n)).length === 10, { zhImportant, zh });

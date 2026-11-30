@@ -7,14 +7,12 @@
   font-family: "Noto Sans KR", system-ui, sans-serif;
   user-select: none;
   -webkit-user-select: none;
-  /* a small step off its place where it would sit on another chip or the HUD (MapPlaces chipSpot) */
-  transform: translate(var(--cv-place-dx, 0px), var(--cv-place-dy, 0px));
+  position: relative;
 }
 .cv-map-place-tag {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   min-height: 30px;
   padding: 3px 10px;
   border: 2px solid #ffffff;
@@ -39,35 +37,32 @@
 .cv-map-place.is-picked .cv-map-place-tag {
   background: #8b5cf6;
 }
-.cv-map-place.is-compact .cv-map-place-name {
-  display: none;
-}
-/* a house's short form keeps its number ("🏠 8번"): never an icon-only house chip */
-.cv-map-place-short {
-  display: none;
-}
-.cv-map-place.is-compact .cv-map-place-short {
-  display: inline;
-}
-/* a phone: bigger chips, and a 48 px tall press each (the chips keep 12 px apart: MapPlaces CHIP_GAP_COARSE) */
+/* a phone: small chips, fixed on their buildings, with a press a little larger (the chips keep 2 px apart: CHIP_GAP_COARSE) */
 @media (pointer: coarse) {
   .cv-map-place-tag,
   .cv-map-place.is-house .cv-map-place-tag {
-    min-height: 36px;
-    padding: 4px 12px;
-    font-size: 14px;
+    min-height: 24px;
+    padding: 0 5px;
+    border-width: 1.5px;
+    font-size: 12px;
   }
-  .cv-map-place.is-house .cv-map-place-tag {
-    padding: 4px 10px;
-    font-size: 13px;
+  .cv-map-me:not(.cv-lake-map-label) {
+    padding: 1px 7px;
+    font-size: 12px;
+    border-width: 1.5px;
   }
   .cv-map-place-tag::after {
     content: "";
     position: absolute;
-    inset: -6px -4px;
+    inset: -1px;
   }
 }
+/* hangs off the chip, out of its box: the chip stays on its building when it is picked */
 .cv-map-place-card {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
   display: grid;
   justify-items: center;
   gap: 6px;
@@ -77,6 +72,10 @@
   color: #fff;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
   pointer-events: auto;
+}
+.cv-map-place-card.is-above {
+  top: auto;
+  bottom: calc(100% + 6px);
 }
 .cv-map-place-title {
   font-size: 14px;

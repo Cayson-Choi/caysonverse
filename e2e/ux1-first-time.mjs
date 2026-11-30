@@ -116,8 +116,13 @@ async function mapRun(p, placeId, untilMs) {
   const labels = await p.page.evaluate(() =>
     [...document.querySelectorAll("[data-map-place]")].filter((e) => e.style.display !== "none").map((e) => ({ id: e.getAttribute("data-map-place"), text: e.textContent.trim(), shown: e.style.visibility !== "hidden" })),
   );
-  run.check("the map names its places with icons (추모관, 버스정류장, 카페, 케이슨 낚시터, 광장, N번 집); the main ones shown (a phone's whole-village view may fold one into its neighbour until zoomed)", ["memorial", "busstop", "cafe", "lake", "plaza"].filter((id) => labels.some((l) => l.id === id && l.shown)).length >= (p.touch ? 3 : 5) && labels.length >= 15, labels.map((l) => l.text + (l.shown ? "" : " (겹쳐서 숨김)")));
+  run.check("the map names its places (추모관, 버스정류장, 카페, 케이슨 낚시터, 광장, N번 집); the main ones shown (a phone's whole-village view may fold one into its neighbour until zoomed)", ["memorial", "busstop", "cafe", "lake", "plaza"].filter((id) => labels.some((l) => l.id === id && l.shown)).length >= (p.touch ? 3 : 5) && labels.length >= 11, labels.map((l) => l.text + (l.shown ? "" : " (겹쳐서 숨김)")));
   await shot(p, "2-map-places");
+  // names are fixed on their buildings: one that waits on the whole map shows a step or two in (owner 2026-11-30)
+  for (let k = 1; k <= 3 && !(await p.page.locator(`[data-map-place="${placeId}"] .cv-map-place-tag`).isVisible()); k++) {
+    await p.page.evaluate((n) => window.__cvMapSetZoomStep(n), k);
+    await sleep(1500);
+  }
   const box = await p.page.locator(`[data-map-place="${placeId}"] .cv-map-place-tag`).boundingBox();
   await tapAt(p, box.x + box.width / 2, box.y + box.height / 2); // the tag moves with the map every frame: tapped where it is
   await sleep(300);

@@ -18,53 +18,35 @@ export const mapPlaceZRange = (picked: boolean): [number, number] => (picked ? [
  */
 export const mapPlaceKey = (picked: boolean): string => (picked ? "picked" : "idle");
 
-/** The space kept between two chips (px): a phone's chips take a 48 px tall press (mapPlaces.css), so they keep more room apart. */
+/** The space kept between two chips (px). A phone's chips take a press a little taller than they look (mapPlaces.css). */
 export interface ChipGap {
   x: number;
   y: number;
 }
 export const CHIP_GAP_FINE: ChipGap = { x: 4, y: 2 };
-export const CHIP_GAP_COARSE: ChipGap = { x: 8, y: 12 };
+export const CHIP_GAP_COARSE: ChipGap = { x: 2, y: 2 };
 
 export type Box = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
 export const clashes = (r: Box, d: Box, g: ChipGap) => r.left < d.right + g.x && r.right > d.left - g.x && r.top < d.bottom + g.y && r.bottom > d.top - g.y;
 
 /**
- * Where a place's chip (its resting rect `base`) may sit so it touches none of `taken` (the chips placed before it and the HUD's
- * controls: the chat bar, the buttons) and stays on the screen: where it is, else the nearest of a few small steps up / down / aside —
- * never far from its place (at most about one chip height up or down, half its width aside). null: nowhere near (fix/flows-1129: the
- * 케이슨랜드 chip sat under the PC's chat bar, 8번 집 next to 4번 집 lost its name). `far` tries only the whole-chip steps (MapPlaces
- * tries them last, and only for a chip that rests under the HUD: a chip crowded by other chips never takes a neighbour's place).
+ * From which zoom (screen px per metre of ground) each name shows, so that names fixed on their places never overlap. `chips` in order of
+ * importance: ground point and size in px. Two names stop overlapping at one zoom (the smaller of the zooms at which they part sideways
+ * or up and down); a name waits for that zoom against every more important name that is showing by then. Once shown it stays while
+ * zooming in.
  */
-export function chipSpot(base: Box, taken: readonly Box[], vw: number, vh: number, g: ChipGap, far = false): { dx: number; dy: number } | null {
-  const h = base.bottom - base.top + g.y;
-  const w = base.right - base.left;
-  // near: where it is or a half step; far (only after the short form found no near room): a whole chip up or down
-  const steps: ReadonlyArray<readonly [number, number]> = far
-    ? [
-        [0, -1.2 * h],
-        [0, 1.2 * h],
-      ]
-    : [
-        [0, 0],
-        [0, -0.6 * h],
-        [0, 0.6 * h],
-        [-0.5 * w, 0],
-        [0.5 * w, 0],
-        [-0.5 * w, -0.6 * h],
-        [0.5 * w, -0.6 * h],
-        [-0.5 * w, 0.6 * h],
-        [0.5 * w, 0.6 * h],
-      ];
-  for (const [sx, sy] of steps) {
-    const dx = Math.round(sx);
-    const dy = Math.round(sy);
-    const r = { left: base.left + dx, right: base.right + dx, top: base.top + dy, bottom: base.bottom + dy };
-    // a step never takes it off the screen (where it rests, it is the map's own business: panning brings it in)
-    if ((dx || dy) && (r.left < 4 || r.right > vw - 4 || r.top < 4 || r.bottom > vh - 4)) continue;
-    if (!taken.some((d) => clashes(r, d, g))) return { dx, dy };
-  }
-  return null;
+export function revealScales(chips: ReadonlyArray<{ x: number; z: number; w: number; h: number }>, g: ChipGap): number[] {
+  const out: number[] = [];
+  chips.forEach((c, i) => {
+    let min = 0;
+    for (let j = 0; j < i; j++) {
+      const d = chips[j]!;
+      const apart = Math.min(((c.w + d.w) / 2 + g.x) / Math.max(1e-6, Math.abs(c.x - d.x)), ((c.h + d.h) / 2 + g.y) / Math.max(1e-6, Math.abs(c.z - d.z)));
+      if (apart > out[j]!) min = Math.max(min, apart);
+    }
+    out.push(min);
+  });
+  return out;
 }
 
 /**
@@ -95,48 +77,26 @@ export function meTagSpot(cx: number, cy: number, r: number, w: number, h: numbe
   return { x: cx, y: cy - (r + g + h / 2) };
 }
 
-/** How far (px) a name may sit from its place's point (the chip's nearest edge), before it waits for a closer zoom instead. */
-export const NEAR_REACH_PX = 60;
-
-/** The nearby spots' offsets (nearest first), cached per chip size: a map asks for the same few sizes every pass. */
-const nearCache = new Map<string, ReadonlyArray<readonly [number, number]>>();
-function nearOffsets(w: number, h: number, reach: number): ReadonlyArray<readonly [number, number]> {
-  const key = `${Math.round(w)}|${Math.round(h)}|${reach}`;
-  let out = nearCache.get(key);
-  if (!out) {
-    const list: [number, number][] = [];
-    const sx = 6;
-    const sy = 5;
-    const mx = w / 2 + reach;
-    const my = h / 2 + reach;
-    for (let dx = -Math.floor(mx / sx) * sx; dx <= mx; dx += sx)
-      for (let dy = -Math.floor(my / sy) * sy; dy <= my; dy += sy) {
-        // the point's distance to the moved chip (0 while the chip still covers it)
-        const ox = Math.max(0, Math.abs(dx) - w / 2);
-        const oy = Math.max(0, Math.abs(dy) - h / 2);
-        if (Math.hypot(ox, oy) <= reach) list.push([dx, dy]);
-      }
-    // nearest first; a tie goes up before down, then left before right
-    list.sort((a, b) => Math.hypot(a[0], a[1] * 1.6) - Math.hypot(b[0], b[1] * 1.6) || a[1] - b[1] || a[0] - b[0]);
-    out = list;
-    if (nearCache.size > 64) nearCache.clear();
-    nearCache.set(key, out);
-  }
-  return out;
-}
-
 /**
- * Before a name waits (phone review 2026-11-29: at the whole-map zoom important names were hidden with free room around them):
- * the nearest spot around its place — above, below, aside or a little diagonal — with its nearest edge at most `reach` px from
- * the place's point (the chip's centre at rest), clear of `taken` and on the screen. null: none within reach.
+ * The same four sides, with the places' names (`chips`) in mind: of the sides on the screen and clear of the HUD, the one covering the
+ * least of the names (the first of equals: above, below, right, left). None: meTagSpot's own way out.
  */
-export function nearSpot(base: Box, taken: readonly Box[], vw: number, vh: number, g: ChipGap, reach = NEAR_REACH_PX): { dx: number; dy: number } | null {
-  const w = base.right - base.left;
-  const h = base.bottom - base.top;
-  for (const [dx, dy] of nearOffsets(w, h, reach)) {
-    const r = { left: base.left + dx, right: base.right + dx, top: base.top + dy, bottom: base.bottom + dy };
-    if (r.left < 4 || r.right > vw - 4 || r.top < 4 || r.bottom > vh - 4) continue;
-    if (!taken.some((d) => clashes(r, d, g))) return { dx, dy };
+export function meTagAmong(cx: number, cy: number, r: number, w: number, h: number, hud: readonly Box[], chips: readonly Box[], vw: number, vh: number): { x: number; y: number } {
+  const g = ME_TAG_GAP;
+  let best: { x: number; y: number } | null = null;
+  let least = Infinity;
+  for (const [ox, oy] of [[0, -(r + g + h / 2)], [0, r + g + h / 2], [r + g + w / 2, 0], [-(r + g + w / 2), 0]] as const) {
+    const x = cx + ox;
+    const y = cy + oy;
+    const b = { left: x - w / 2, right: x + w / 2, top: y - h / 2, bottom: y + h / 2 };
+    if (b.left < 4 || b.right > vw - 4 || b.top < 4 || b.bottom > vh - 4) continue;
+    if (hud.some((d) => clashes(b, d, { x: 2, y: 2 }))) continue;
+    let over = 0;
+    for (const c of chips) over += Math.max(0, Math.min(b.right, c.right) - Math.max(b.left, c.left)) * Math.max(0, Math.min(b.bottom, c.bottom) - Math.max(b.top, c.top));
+    if (over < least - 1) {
+      least = over;
+      best = { x, y };
+    }
   }
-  return null;
+  return best ?? meTagSpot(cx, cy, r, w, h, hud, vw, vh);
 }

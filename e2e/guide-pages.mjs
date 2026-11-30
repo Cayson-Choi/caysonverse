@@ -221,7 +221,7 @@ async function scenario(browser, dev, device) {
     if (!(await page(P))) await openGuide(P);
     for (const [topic, placeId, lx, lz] of [
       ["memorial", "memorial", 0, -60],
-      ["park", "lot_gate", -24, 89],
+      ["park", "lot_gate", -24, 93.8],
     ]) {
       await press(P, guideCard(P, topic));
       await waitPage(P, topic);

@@ -344,6 +344,20 @@ html:not(.cv-touch) .cv-hud-left {
 }
 
 /* ── "내 위치" tag on the overview map (OverviewMarker): a pill above the blinking marker ── */
+/* the marker's dot over a place's name that covers the marker drawn on the ground (MapPlaces sets data-over) */
+.cv-map-me-dot {
+  display: none;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid #ffe14a;
+  background: radial-gradient(circle, #fff 0 3px, #ff2d46 3.5px);
+  pointer-events: none;
+}
+.cv-map-me-dot[data-over="1"] {
+  display: block;
+}
 .cv-map-me {
   /* MapPlaces steps it aside from the place chips (--cv-me-dx / --cv-me-dy) so both stay readable */
   transform: translate(var(--cv-me-dx, 0px), calc(-50px + var(--cv-me-dy, 0px)));

@@ -8,8 +8,8 @@
  * is in the way); from somewhere else the walk first goes back along the route nearest the player to the plaza.
  */
 import { VILLAGE_LAYOUT, type Point2, type SceneryHouse } from "@caysonverse/shared/village/villageLayout";
-import { LAKE_RENTAL_PAD } from "@caysonverse/shared/village/lakeLayout";
-import { VILLAGE_LOTS, lotDoorPoint, type LotId } from "@caysonverse/shared/village/villageLots";
+import { LAKE_RENTAL_PAD, LAKE_SHOP } from "@caysonverse/shared/village/lakeLayout";
+import { VILLAGE_LOTS, lotDoorPoint, lotLocalToWorld, type LotId } from "@caysonverse/shared/village/villageLots";
 
 export interface MapPlace {
   id: string;
@@ -100,8 +100,10 @@ const LOT_PLACES: ReadonlyArray<{ lot: LotId; icon: string; name: string; way: r
 function lotPlaces(): MapPlace[] {
   return LOT_PLACES.map(({ lot, icon, name, way }) => {
     const l = VILLAGE_LOTS.find((x) => x.id === lot)!;
+    // the middle of the building itself (the lot's centre is in its forecourt on some)
+    const b = lotLocalToWorld(l, (l.body.x0 + l.body.x1) / 2, (l.body.z0 + l.body.z1) / 2);
     const a = lotDoorPoint(l, l.doors[0]!).arrival;
-    return { id: lot, icon, name, label: l.centre, route: [...way, p(a.x, a.z)] };
+    return { id: lot, icon, name, label: p(b.x, b.z), route: [...way, p(a.x, a.z)] };
   });
 }
 
@@ -121,11 +123,12 @@ export const MAP_PLACES: readonly MapPlace[] = Object.freeze([
     id: "lake",
     icon: "🎣",
     name: "케이슨 낚시터",
-    label: p(LAKE_RENTAL_PAD.x + 8, LAKE_RENTAL_PAD.z - 8),
+    // the rental shop's building
+    label: p((LAKE_SHOP.minX + LAKE_SHOP.maxX) / 2, (LAKE_SHOP.minZ + LAKE_SHOP.maxZ) / 2),
     // the bus lane, then the trail (lakeLayout LAKE_TRAIL) to the office's rental pad
     route: [...BUS_LANE, p(52, 0.2), p(66, -6), p(80, -9), p(95.5, -10), p(LAKE_RENTAL_PAD.x, LAKE_RENTAL_PAD.z + 2.2)],
   },
-  { id: "plaza", icon: "⛲", name: "광장", label: p(0, -7), route: [PLAZA_HUB] },
+  { id: "plaza", icon: "⛲", name: "광장", label: p(0, 0), route: [PLAZA_HUB] },
   ...lotPlaces(),
   ...waterfallPlace(),
   ...houses(),
