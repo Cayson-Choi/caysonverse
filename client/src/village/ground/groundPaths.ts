@@ -477,13 +477,67 @@ export function villageJunctions(): Junctions {
 
 // ───────────────────────────────────────────── what stands clear of them ─────────────────────────────────────────────
 
-let laneCentres: Array<{ c: P2[]; half: number }> | null = null;
+interface LaneLine {
+  c: P2[];
+  half: number;
+  /** each segment's box (minX, maxX, minZ, maxZ, four numbers a segment) and the whole line's */
+  seg: Float64Array;
+  box: [number, number, number, number];
+}
+let laneCentres: LaneLine[] | null = null;
+
+function laneLine(c: P2[], half: number): LaneLine {
+  const seg = new Float64Array(Math.max(0, c.length - 1) * 4);
+  const box: LaneLine["box"] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (let i = 1; i < c.length; i++) {
+    const a = c[i - 1];
+    const b = c[i];
+    seg.set([Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.z, b.z), Math.max(a.z, b.z)], (i - 1) * 4);
+  }
+  for (const p of c) {
+    box[0] = Math.min(box[0], p.x);
+    box[1] = Math.max(box[1], p.x);
+    box[2] = Math.min(box[2], p.z);
+    box[3] = Math.max(box[3], p.z);
+  }
+  return { c, half, seg, box };
+}
+
+/** Whether a box lies farther than `d` from a spot (a hair of slack: what is skipped could never have been the nearest). */
+const boxBeyond = (x: number, z: number, x0: number, x1: number, z0: number, z1: number, d: number): boolean => {
+  if (d === Infinity) return false;
+  const dx = x < x0 ? x0 - x : x > x1 ? x - x1 : 0;
+  const dz = z < z0 ? z0 - z : z > z1 ? z - z1 : 0;
+  const m = d + 1e-6;
+  return m < 0 || dx * dx + dz * dz > m * m;
+};
+
+/**
+ * polylineDistance to a lane's centreline where it is under `cap`; else something not under it. The same arithmetic on the segments that
+ * can matter: the vegetation asks thousands of spots (seconds of a phone's entry, 2026-12-02).
+ */
+function laneDistance(l: LaneLine, x: number, z: number, cap: number): number {
+  if (boxBeyond(x, z, l.box[0], l.box[1], l.box[2], l.box[3], cap)) return Infinity;
+  let best = Infinity;
+  const { c, seg } = l;
+  for (let i = 1; i < c.length; i++) {
+    const o = (i - 1) * 4;
+    if (boxBeyond(x, z, seg[o], seg[o + 1], seg[o + 2], seg[o + 3], Math.min(best, cap))) continue;
+    const a = c[i - 1];
+    const dx = c[i].x - a.x;
+    const dz = c[i].z - a.z;
+    const l2 = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / l2));
+    best = Math.min(best, Math.hypot(x - a.x - dx * t, z - a.z - dz * t));
+  }
+  return best;
+}
 
 let fillFans: Array<{ fan: P2[]; minX: number; maxX: number; minZ: number; maxZ: number }> | null = null;
 
 /** Distance (m) from a spot to the nearest lane's edging outer face (negative: on the lane or its edging); the junctions' paved fillets count. */
 export function laneClearance(x: number, z: number): number {
-  laneCentres ??= LANES.map((l) => ({ c: laneShape(l).centre, half: laneWidth(l) / 2 }));
+  laneCentres ??= LANES.map((l) => laneLine(laneShape(l).centre, laneWidth(l) / 2));
   fillFans ??= villageJunctions().fills.map((f) => ({
     fan: f.fan,
     minX: Math.min(...f.fan.map((p) => p.x)),
@@ -492,7 +546,7 @@ export function laneClearance(x: number, z: number): number {
     maxZ: Math.max(...f.fan.map((p) => p.z)),
   }));
   let best = Infinity;
-  for (const { c, half } of laneCentres) best = Math.min(best, polylineDistance(c, x, z) - half);
+  for (const l of laneCentres) best = Math.min(best, laneDistance(l, x, z, best + l.half) - l.half);
   for (const f of fillFans) {
     if (x < f.minX - best || x > f.maxX + best || z < f.minZ - best || z > f.maxZ + best) continue;
     // inside a wedge the way out is over its arc (its other sides lie along paving)
@@ -791,16 +845,28 @@ function makeSampler(geo: BufferGeometry, cand: readonly number[]): (x: number, 
     if (col) for (let c = 0; c < col.itemSize; c++) out.push(c === 0 ? col.getX(i) : c === 1 ? col.getY(i) : c === 2 ? col.getZ(i) : col.getW(i));
     return out;
   };
+  // the candidates' corners read once (a new vertex looks through all of them: the attribute getters were most of the work)
+  const n = cand.length;
+  const vi = new Uint32Array(n * 3);
+  const px = new Float64Array(n * 3);
+  const pz = new Float64Array(n * 3);
+  for (let j = 0; j < n; j++)
+    for (let k = 0; k < 3; k++) {
+      const i = idx.getX(cand[j] + k);
+      vi[j * 3 + k] = i;
+      px[j * 3 + k] = pos.getX(i);
+      pz[j * 3 + k] = pos.getZ(i);
+    }
   return (x, z) => {
     let best = -1;
     let bestD = Infinity;
-    for (const t of cand) {
-      const i0 = idx.getX(t);
-      const i1 = idx.getX(t + 1);
-      const i2 = idx.getX(t + 2);
-      const ax = pos.getX(i0), az = pos.getZ(i0);
-      const bx = pos.getX(i1), bz = pos.getZ(i1);
-      const cx = pos.getX(i2), cz = pos.getZ(i2);
+    for (let j = 0; j < n * 3; j += 3) {
+      const i0 = vi[j];
+      const i1 = vi[j + 1];
+      const i2 = vi[j + 2];
+      const ax = px[j], az = pz[j];
+      const bx = px[j + 1], bz = pz[j + 1];
+      const cx = px[j + 2], cz = pz[j + 2];
       const den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
       if (Math.abs(den) > 1e-9) {
         const l0 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den;
@@ -815,11 +881,13 @@ function makeSampler(geo: BufferGeometry, cand: readonly number[]): (x: number, 
           };
         }
       }
-      for (const i of [i0, i1, i2]) {
-        const d = (pos.getX(i) - x) ** 2 + (pos.getZ(i) - z) ** 2;
+      for (let k = j; k < j + 3; k++) {
+        const ddx = px[k] - x;
+        const ddz = pz[k] - z;
+        const d = ddx * ddx + ddz * ddz;
         if (d < bestD) {
           bestD = d;
-          best = i;
+          best = vi[k];
         }
       }
     }

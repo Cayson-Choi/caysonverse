@@ -182,6 +182,17 @@ const modelInUnderLoader = () => {
   return s.open && (s.modelIn || s.dressed);
 };
 
+/**
+ * On a PC the crowns grow in up to six workers and the page waits for them (measured 2026-12-02: 2-3 s idle, then the lake's build after the
+ * dressing): once the flowers are down the lake and the skyline build beside the crowns. A phone has no idle thread to spare: there they
+ * still wait for the dressing (above).
+ */
+const growingUnderLoader = () => {
+  const s = villageLoad.get();
+  return !isTouchDevice && s.open && s.build >= EARLY_BUILD;
+};
+const EARLY_BUILD = 0.3;
+
 /** Under the entry's loading screen, once the village model is in: the lake's files start (a phone builds the lake after the dressing). */
 function LakeFilesEarly() {
   const early = useSyncExternalStore(villageLoad.subscribe, modelInUnderLoader, modelInUnderLoader);
@@ -197,11 +208,13 @@ function LakeFilesEarly() {
  */
 function AfterDressed({ children }: { children: ReactNode }) {
   const dressed = useSyncExternalStore(vegDressing.subscribe, dressedNow, dressedNow);
-  const [once, setOnce] = useState(dressed);
+  const early = useSyncExternalStore(villageLoad.subscribe, growingUnderLoader, growingUnderLoader);
+  const ready = dressed || early;
+  const [once, setOnce] = useState(ready);
   useEffect(() => {
-    if (dressed) setOnce(true);
-  }, [dressed]);
-  return once || dressed ? <>{children}</> : null;
+    if (ready) setOnce(true);
+  }, [ready]);
+  return once || ready ? <>{children}</> : null;
 }
 
 /** A failed village model: its cover lifts at once (the plain ground and the notice show, not "불러오는 중…"). */

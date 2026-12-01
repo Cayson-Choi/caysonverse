@@ -1,3 +1,4 @@
+import { useTextureSoft } from "./useTextureSoft";
 import { useLayoutEffect, useMemo } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
@@ -48,7 +49,7 @@ export function preloadMountains(): void {
  */
 export function VillageMountains({ nodes, tier }: { nodes: VillageNodes; tier: VillageTier }) {
   const buffer = useLoader(FileLoader, MOUNTAINS_GRID_URL, loadArrayBuffer) as ArrayBuffer;
-  const atlas = useTexture(MOUNTAINS_TEXTURE_URL) as Texture;
+  const atlas = useTextureSoft(MOUNTAINS_TEXTURE_URL) as Texture;
   const gl = useThree((s) => s.gl);
   const built = useMemo(() => {
     // the light (phone) tier: the atlas at 2048 px wide like the village's own textures (4.5 MB on the GPU, not 18)

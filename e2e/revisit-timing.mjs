@@ -56,7 +56,9 @@ for (const name of args.only ? [args.only] : ["pc", "phone"]) {
     await page.waitForFunction(() => window.__rv.visible !== null, null, { timeout: 180000, polling: 200 }).catch(() => {});
     const t = await page.evaluate(() => window.__rv.visible);
     console.log(`${name} 방문 ${v}: 첫 화면 ${t} ms, 서버에 간 요청 ${fetched} (그중 '안 바뀜' 확인 ${asked}), 저장된 것 ${cached}, 받은 ${(bytes / 1e6).toFixed(1)} MB, 오류 ${errors.length}${errors.length ? " " + errors[0].slice(0, 200) : ""}`);
+    if (args.shots) await page.screenshot({ path: `${args.shots}/${name}-${v}-reveal.png` });
     await page.waitForTimeout(8000);
+    if (args.shots) await page.screenshot({ path: `${args.shots}/${name}-${v}-later.png` });
     await ctx.close();
   }
   rmSync(dir, { recursive: true, force: true });

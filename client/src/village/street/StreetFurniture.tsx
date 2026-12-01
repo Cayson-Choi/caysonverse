@@ -1,6 +1,6 @@
+import { useTextureSoft } from "../useTextureSoft";
 import { Suspense, useEffect, useLayoutEffect, useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
-import { useTexture } from "@react-three/drei";
 import {
   Frustum,
   InstancedBufferAttribute,
@@ -158,7 +158,7 @@ export function StreetFurniture({ root, tier }: { root: Object3D; tier: VillageT
 }
 
 function Banners({ url, maxAnisotropy }: { url: string; maxAnisotropy: number }) {
-  const print = useTexture(url) as Texture;
+  const print = useTextureSoft(url) as Texture;
   const banners = useMemo(() => {
     print.colorSpace = SRGBColorSpace;
     print.anisotropy = maxAnisotropy;

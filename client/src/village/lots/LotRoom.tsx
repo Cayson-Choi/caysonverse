@@ -863,6 +863,9 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
     const gltf = await loader.loadAsync(versionedUrl(`/models/village/lots/${file}.glb`));
     const extras = (gltf.parser.json as { asset?: { extras?: { textures?: unknown; sacred?: SacredEntry[]; lightmap?: RoomLightmapSpec } } }).asset?.extras ?? {};
     const manifests = await Promise.all(manifestPaths(extras.textures).map((p) => fetchLotManifest(p)));
+    // the room's other pictures (the evening's and the night's windows, the baked light) come beside its sets, not after them
+    const viewJob = WINDOW_VIEWS[unit] ? Promise.allSettled(WINDOW_VIEWS[unit]!.keys.slice(1).map((k) => loadLotOwnMap(gl, `/models/village/${k.file}`))) : null;
+    const lightJob = extras.lightmap ? Promise.allSettled([extras.lightmap.day, extras.lightmap.night].map((p) => loadLotOwnMap(gl, `/models/village/${p}`))) : null;
     const { specs, own, ownExtra, textures } = await loadManifestMaps(manifests, gl, bank, (set) => roomSetFull(unit, set, phone));
     if (phone) {
       // a phone: the room's own atlases at most 1024 (their normal / ORM 512), 4x anisotropy
@@ -882,7 +885,7 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
     // (index-aligned with the keys after the day's: a key that failed to load stays undefined and shows the day's)
     const viewMaps: (Texture | undefined)[] = [];
     if (view) {
-      const more = await Promise.allSettled(view.keys.slice(1).map((k) => loadLotOwnMap(gl, `/models/village/${k.file}`)));
+      const more = await viewJob!;
       for (const r of more) {
         if (r.status !== "fulfilled") {
           console.error("[lots] window view", unit, r.reason);
@@ -904,7 +907,7 @@ async function loadRoom(room: LotRoom, gl: WebGLRenderer, phone: boolean): Promi
     let lm: { day: Texture; night: Texture; scale: number; mix: { value: number } } | null = null;
     if (extras.lightmap) {
       const spec = extras.lightmap;
-      const maps = await Promise.allSettled([spec.day, spec.night].map((p) => loadLotOwnMap(gl, `/models/village/${p}`)));
+      const maps = await lightJob!;
       if (maps[0]!.status === "fulfilled" && maps[1]!.status === "fulfilled") {
         const [day, night] = [maps[0].value, maps[1].value];
         for (const t of [day, night]) {

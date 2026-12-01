@@ -125,11 +125,15 @@ export interface PbrSet {
 let loader: KTX2Loader | null = null;
 let loaderRenderer: WebGLRenderer | null = null;
 
+/** The transcoder's threads: 2, more where the cores are there for them (the plaza's ~100 maps are unpacked during the entry). */
+export function ktx2Workers(cores: number, touch: boolean): number {
+  return cores >= 8 ? (touch ? 3 : 5) : cores >= 6 ? 3 : 2;
+}
 /** The shared KTX2Loader (one Basis transcoder for the whole app). Exported so other KTX2 users can reuse it. */
 export function getPbrKtx2Loader(renderer: WebGLRenderer): KTX2Loader {
   if (!loader || loaderRenderer !== renderer) {
     loader?.dispose();
-    loader = new KTX2Loader().setTranscoderPath(PBR_TRANSCODER_PATH).setWorkerLimit(2);
+    loader = new KTX2Loader().setTranscoderPath(PBR_TRANSCODER_PATH).setWorkerLimit(typeof navigator === "undefined" ? 2 : ktx2Workers(navigator.hardwareConcurrency || 2, (navigator.maxTouchPoints ?? 0) > 0));
     loader.detectSupport(renderer);
     loaderRenderer = renderer;
   }

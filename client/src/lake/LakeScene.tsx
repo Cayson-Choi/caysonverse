@@ -1,3 +1,4 @@
+import { useTextureSoft } from "../village/useTextureSoft";
 import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { entryCovering, villageLoad } from "../ui/villageLoad";
 import { useFrame } from "@react-three/fiber";
@@ -123,7 +124,7 @@ export function preloadLakeFiles(): void {
 function LakeGlb({ tier, pose }: { tier: VillageTier; pose: Pose }) {
   const gltf = useGLTF(LAKE_URLS.lake, DRACO_PATH);
   const structs = useGLTF(LAKE_URLS.structures, DRACO_PATH);
-  const [lmDay, lmNight, reflDay, reflNight, sLmDay, sLmNight] = useTexture([
+  const [lmDay, lmNight, reflDay, reflNight, sLmDay, sLmNight] = useTextureSoft([
     LAKE_URLS.lightmap,
     LAKE_URLS.lightmapNight,
     LAKE_URLS.reflDay,

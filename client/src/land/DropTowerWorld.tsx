@@ -50,6 +50,7 @@ export function DropTowerWorld({ all }: { all: Texture[] }) {
   const ready = useRideBuilds().drop;
   const gl = useThree((s) => s.gl);
   const cam = useThree((s) => s.camera);
+  const getScene = useThree((s) => s.get);
   const root = useRef<Group>(null);
   const carRef = useRef<Group>(null);
   const harnessRef = useRef<Group>(null);
@@ -103,7 +104,7 @@ export function DropTowerWorld({ all }: { all: Texture[] }) {
   useEffect(() => {
     const t = window.setTimeout(() => {
       try {
-        if (root.current) void compileSafely(gl, root.current, cam);
+        if (root.current) void compileSafely(gl, root.current, cam, getScene().scene);
       } catch {
         /* an optimisation only */
       }

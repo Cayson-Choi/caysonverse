@@ -1,4 +1,26 @@
-import type { Camera, Material, Object3D, Scene, WebGLRenderer } from "three";
+import type { Camera, Material, Object3D, Scene, WebGLRenderTarget, WebGLRenderer } from "three";
+
+/** The frame's own target (the rich tier's half-float one; null: the screen), told by PostEffects (QualityEffects.tsx). */
+let frameTarget: WebGLRenderTarget | null = null;
+export function setFrameTarget(t: WebGLRenderTarget | null): void {
+  frameTarget = t;
+}
+export const frameTargetNow = (): WebGLRenderTarget | null => frameTarget;
+
+/**
+ * Compile for the target the frame is drawn into: a program depends on it (the rich tier's has no tone mapping and a linear output). A
+ * warm-up with no target set compiled every material a second time, for the screen, where the rich tier never draws it: about 150 of the
+ * entry's 500 programs, on a GPU thread that links ~30 a second (2026-12-02). A target already set is the caller's own.
+ */
+function compileForFrame(gl: Pick<WebGLRenderer, "compile"> & Partial<Pick<WebGLRenderer, "getRenderTarget" | "setRenderTarget">>, scene: Object3D, camera: Camera, targetScene: Scene | null): Set<Material> {
+  if (!frameTarget || !gl.getRenderTarget || !gl.setRenderTarget || gl.getRenderTarget() !== null) return gl.compile(scene, camera, targetScene) as Set<Material>;
+  gl.setRenderTarget(frameTarget);
+  try {
+    return gl.compile(scene, camera, targetScene) as Set<Material>;
+  } finally {
+    gl.setRenderTarget(null);
+  }
+}
 
 /**
  * three's `compileAsync`, but safe when a material goes away while its program links: three's own check reads
@@ -7,14 +29,14 @@ import type { Camera, Material, Object3D, Scene, WebGLRenderer } from "three";
  * vegetation's buffers, a cancelled build, a tier switch). A material without a program is no longer waited for.
  */
 export function compileSafely(
-  gl: Pick<WebGLRenderer, "compile" | "properties" | "extensions">,
+  gl: Pick<WebGLRenderer, "compile" | "properties" | "extensions"> & Partial<Pick<WebGLRenderer, "getRenderTarget" | "setRenderTarget">>,
   scene: Object3D,
   camera: Camera,
   targetScene: Scene | null = null,
 ): Promise<unknown> {
   let materials: Set<Material>;
   try {
-    materials = gl.compile(scene, camera, targetScene) as Set<Material>;
+    materials = compileForFrame(gl, scene, camera, targetScene);
   } catch {
     return Promise.resolve(undefined);
   }

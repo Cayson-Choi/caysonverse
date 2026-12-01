@@ -7,7 +7,7 @@ import { entryCovering, villageLoad } from "../ui/villageLoad";
 const dressed = () => vegDressing.dressed();
 
 /** How often (ms) the scene is drawn while the loading veil covers it (warm-ups and the first frames still need some). */
-export const COVERED_FRAME_MS = 400;
+export const COVERED_FRAME_MS = 1000;
 
 /**
  * While the vegetation veil (VegVeil) covers the village, nobody sees the 3D picture, yet every hand-back of the

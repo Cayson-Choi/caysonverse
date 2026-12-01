@@ -777,7 +777,7 @@ export class VillageVegetation {
       (v as unknown as { cfg: VegTierConfig }).cfg = { ...cur, cherry: cap(cur.cherry, r.trees), green: cap(cur.green, r.trees), bush: cap(cur.bush, r.bush) };
     }
     // the crowns' workers start loading now, while the flowers are laid out (crownGrow.ts)
-    const grower = createCrownGrower(options.makeWorker);
+    const grower = createCrownGrower(options.makeWorker, options.flowersOnly ? 1 : Infinity);
     // the plant atlas drawn in the first worker (an OffscreenCanvas) while the page reads the cards and the skeletons
     const texturesJob = grower.atlas();
     v.stopGrowing = () => grower.dispose();

@@ -215,6 +215,7 @@ export function CastleWall({
 }) {
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
+  const getScene = useThree((s) => s.get);
   const [built, setBuilt] = useState<Built | null>(null);
   const [ready, setReady] = useState(false);
 
@@ -243,13 +244,13 @@ export function CastleWall({
   useEffect(() => {
     if (!built) return;
     let dead = false;
-    void compileSafely(gl, built.root, camera).then(() => {
+    void compileSafely(gl, built.root, camera, getScene().scene).then(() => {
       if (!dead) setReady(true);
     });
     return () => {
       dead = true;
     };
-  }, [built, gl, camera]);
+  }, [built, gl, camera, getScene]);
 
   useEffect(() => {
     if (!import.meta.env.DEV || !built) return;

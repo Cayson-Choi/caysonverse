@@ -116,6 +116,7 @@ export function WheelWorld({ env, all }: { env: Texture; all: Texture[] }) {
   const root = useRef<Group>(null);
   const gl = useThree((s) => s.gl);
   const cam = useThree((s) => s.camera);
+  const getScene = useThree((s) => s.get);
   const gondolaRefs = useRef<(InstancedMesh | null)[]>([]);
   const bulbRef = useRef<InstancedMesh>(null);
   const bulbs = useMemo(rimBulbs, []);
@@ -138,7 +139,7 @@ export function WheelWorld({ env, all }: { env: Texture; all: Texture[] }) {
   useEffect(() => {
     const t = window.setTimeout(() => {
       try {
-        if (root.current) void compileSafely(gl, root.current, cam);
+        if (root.current) void compileSafely(gl, root.current, cam, getScene().scene);
       } catch {
         /* an optimisation only */
       }

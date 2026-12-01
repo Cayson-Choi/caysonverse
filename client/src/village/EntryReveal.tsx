@@ -5,7 +5,7 @@ import { warmScene } from "../game/SceneWarmUp";
 import { activePostChain } from "../game/QualityEffects";
 import { currentProgramGate } from "../game/ShaderGate";
 import { villageLoad } from "../ui/villageLoad";
-import { isUploaded, nextCleanStreak, REVEAL_TIMING, sceneryQuiet, sceneryShare, texturesToUpload, uploadTextures } from "./entryRevealModel";
+import { decodeTextures, isUploaded, nextCleanStreak, REVEAL_TIMING, sceneryQuiet, sceneryShare, texturesToUpload, uploadTextures } from "./entryRevealModel";
 
 declare global {
   interface Window {
@@ -72,6 +72,8 @@ export function EntryReveal({ phone }: { phone: boolean }) {
       villageLoad.warm(0.45);
       const list = texturesToUpload(scene, (t) => isUploaded(gl, t));
       rec.uploads = list.length;
+      await decodeTextures(list, T.warmCapMs);
+      if (gone()) return;
       await uploadTextures(gl, list, T.uploadSliceMs, (d, total) => villageLoad.warm(0.45 + 0.4 * (total ? d / total : 1)), gone);
       if (gone()) return;
       rec.uploadedAt = Math.round(performance.now() - t0);

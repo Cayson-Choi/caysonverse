@@ -202,6 +202,7 @@ export function CarouselWorld({ env, all }: { env: Texture; all: Texture[] }) {
   const root = useRef<Group>(null);
   const gl = useThree((s) => s.gl);
   const cam = useThree((s) => s.camera);
+  const getScene = useThree((s) => s.get);
   const horseRefs = useRef<(InstancedMesh | null)[]>([]);
   const carriageRefs = useRef<(InstancedMesh | null)[]>([]);
   const bulbRef = useRef<InstancedMesh>(null);
@@ -247,7 +248,7 @@ export function CarouselWorld({ env, all }: { env: Texture; all: Texture[] }) {
     if (root.current) {
       const t = window.setTimeout(() => {
         try {
-          if (root.current) void compileSafely(gl, root.current, cam);
+          if (root.current) void compileSafely(gl, root.current, cam, getScene().scene);
         } catch {
           /* the compile is an optimisation only */
         }

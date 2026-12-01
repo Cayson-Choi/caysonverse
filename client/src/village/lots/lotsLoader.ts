@@ -77,9 +77,10 @@ export async function loadLots(ids: readonly LotId[], gl: WebGLRenderer, bank: L
       ids.map(async (id) => {
         const gltf = await loader.loadAsync(lotModelUrl(id));
         const extras = (gltf.parser.json as { asset?: { extras?: { slides?: LoadedLot["slides"]; doors?: LotDoorExtras; vegetation?: LotVegetationSpot[]; textures?: unknown; sharedTextures?: unknown; lightmap?: { ao: string; night: string; scale: number; channel?: number } } } }).asset?.extras;
-        let lightmap: LotLightmap | null = null;
         const lm = extras?.lightmap;
-        if (lm) {
+        // (not waited for here: the sets of every lot start as soon as the models are in, beside the light maps)
+        const lightmap = (async (): Promise<LotLightmap | null> => {
+          if (!lm) return null;
           try {
             const [ao, night] = await Promise.all([lm.ao, lm.night].map((p) => loadLotOwnMap(gl, `/models/village/${p}`)));
             for (const t of [ao!, night!]) {
@@ -87,13 +88,15 @@ export async function loadLots(ids: readonly LotId[], gl: WebGLRenderer, bank: L
               t.anisotropy = 1;
               if (isTouchDevice) capMips(t, LOT_LIGHTMAP_PHONE_MAX);
             }
-            lightmap = { ao: ao!, night: night!, scale: lm.scale };
+            return { ao: ao!, night: night!, scale: lm.scale };
           } catch (e) {
             console.error(`[lots] ${id} lightmap`, e);
+            return null;
           }
-        }
+        })();
         return {
-          lot: { id, scene: gltf.scene, slides: extras?.slides ?? {}, doors: extras?.doors ?? {}, vegetation: extras?.vegetation ?? [], lightmap } satisfies LoadedLot,
+          lot: { id, scene: gltf.scene, slides: extras?.slides ?? {}, doors: extras?.doors ?? {}, vegetation: extras?.vegetation ?? [] } satisfies Omit<LoadedLot, "lightmap">,
+          lightmap,
           manifests: [...manifestPaths(extras?.textures), ...manifestPaths(extras?.sharedTextures)],
         };
       }),
@@ -103,8 +106,9 @@ export async function loadLots(ids: readonly LotId[], gl: WebGLRenderer, bank: L
     const { specs, own, textures } = await loadManifestMaps(manifests, gl, bank);
     const lots: LoadedLot[] = [];
     const failed: LotId[] = [];
+    const lightmaps = await Promise.all(settled.map((s) => (s.status === "fulfilled" ? s.value.lightmap : null)));
     settled.forEach((s, i) => {
-      if (s.status === "fulfilled") lots.push(s.value.lot);
+      if (s.status === "fulfilled") lots.push({ ...s.value.lot, lightmap: lightmaps[i] ?? null });
       else {
         failed.push(ids[i]!);
         console.error(`[lots] ${ids[i]} failed`, s.reason);

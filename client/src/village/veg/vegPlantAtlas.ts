@@ -991,9 +991,15 @@ export function plantAtlasPixels(): { data: Uint8Array; width: number; height: n
   return { data: new Uint8Array(img.data.buffer), width: canvas.width, height: canvas.height };
 }
 
+type AtlasPixels = { data: Uint8Array; width: number; height: number };
+/** The picture is always the same one: kept for the next build (the houses' beds, the park), which drew it again on the page (1.2 s on a phone). */
+let kept: AtlasPixels | null = null;
+
 /** The atlas as a texture, from pixels made here or (`pixels`) by the worker. */
-export function makePlantAtlas(pixels: { data: Uint8Array; width: number; height: number } | null = typeof document === "undefined" ? null : plantAtlasPixels()): Texture | null {
+export function makePlantAtlas(made?: AtlasPixels | null): Texture | null {
+  const pixels = made ?? kept ?? (typeof document === "undefined" ? null : plantAtlasPixels());
   if (!pixels) return null;
+  kept = pixels;
   const t = new DataTexture(pixels.data, pixels.width, pixels.height, RGBAFormat, UnsignedByteType);
   t.colorSpace = SRGBColorSpace;
   t.minFilter = LinearMipmapLinearFilter;

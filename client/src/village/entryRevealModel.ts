@@ -79,6 +79,18 @@ export function isUploaded(gl: Pick<WebGLRenderer, "properties">, t: Texture): b
 }
 
 /**
+ * Decode the <img> pictures among `list` off the main thread (their upload is then a copy, not a decode in the middle of a frame), all at
+ * once, for at most `capMs`.
+ */
+export function decodeTextures(list: readonly Texture[], capMs: number): Promise<void> {
+  if (typeof HTMLImageElement === "undefined") return Promise.resolve();
+  const imgs = new Set(list.map((t) => t.image as unknown).filter((i): i is HTMLImageElement => i instanceof HTMLImageElement && i.complete && i.naturalWidth > 0));
+  if (!imgs.size) return Promise.resolve();
+  const all = Promise.allSettled([...imgs].map((i) => i.decode())).then(() => undefined);
+  return Promise.race([all, new Promise<void>((r) => setTimeout(r, capMs))]);
+}
+
+/**
  * Upload `list` a slice of main-thread time per animation frame (the loading screen keeps moving); `progress(done, total)` after each
  * slice. Resolves when all are up (a texture that fails is left to three's own first draw).
  */

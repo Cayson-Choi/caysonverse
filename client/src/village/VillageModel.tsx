@@ -1,3 +1,4 @@
+import { useTextureSoft } from "./useTextureSoft";
 import { CreekPatch } from "./creek/CreekPatch";
 import { TemplePond } from "./pond/TemplePond";
 import { FallsSeam } from "./falls/FallsSeam";
@@ -119,7 +120,7 @@ export function VillageModel({ tier }: { tier: VillageTier }) {
   const houses = housesMode() === "new";
   if (houses) preloadHouses();
   const gltf = useGLTF(VILLAGE_MODEL_URL, DRACO_PATH);
-  const lightmap = useTexture(VILLAGE_LIGHTMAP_URL);
+  const lightmap = useTextureSoft(VILLAGE_LIGHTMAP_URL);
   const gl = useThree((s) => s.gl);
   const getThree = useThree((s) => s.get);
   // The village's shaders bind the live shadows' samplers on every draw: a valid comparison texture before any map.
@@ -349,7 +350,7 @@ function lightmapSunMark(gltf: { asset?: { extras?: unknown } }): string | undef
 function NightLightmap() {
   useEffect(() => holdNightLightmap(), []);
   noteNightRequested();
-  const texture = useTexture(VILLAGE_NIGHT_LIGHTMAP_URL);
+  const texture = useTextureSoft(VILLAGE_NIGHT_LIGHTMAP_URL);
   useLayoutEffect(() => {
     setNightLightmap(texture);
     return () => {

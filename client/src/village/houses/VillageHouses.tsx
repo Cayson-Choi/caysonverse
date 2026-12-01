@@ -1,3 +1,4 @@
+import { KeptSlot } from "../../game/keptMemo";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { houseFlowerBoxBeds } from "./houseFlowerBoxes";
 import { flowerMassMesh } from "./houseFlowerMass";
@@ -78,6 +79,9 @@ export { housesMode };
 /** How many times the houses were dressed this page (DEV: once per visit and tier, not per render). */
 let prepares = 0;
 
+/** The dressed houses, kept across the renders React throws away (keptMemo.ts): a phone dressed them three to five times over in its entry. */
+const preparedHouses = new KeptSlot<ReturnType<typeof prepareHouses>>(disposeHouses);
+
 export function VillageHouses({ villageRoot, tier }: { villageRoot: Object3D; tier: VillageTier }) {
   noteHousesRequested();
   const gltf = readHouses();
@@ -91,7 +95,7 @@ export function VillageHouses({ villageRoot, tier }: { villageRoot: Object3D; ti
   const textures = useMemo(() => read, [texKey]);
   const gl = useThree((s) => s.gl);
 
-  const nodes = useMemo(() => {
+  const nodes = useMemo(() => preparedHouses.get([gltf, texKey, gl, villageRoot], () => {
     const maps: Record<string, Partial<HouseMaps>> = {};
     const aniso = Math.min(8, gl.capabilities.getMaxAnisotropy());
     files.forEach((f, i) => {
@@ -119,7 +123,9 @@ export function VillageHouses({ villageRoot, tier }: { villageRoot: Object3D; ti
     });
     prepares++;
     return prepareHouses(gltf.scene, full, floraMap);
-  }, [gltf, files, textures, gl, villageRoot]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- files and textures are what texKey names
+  }), [gltf, texKey, gl, villageRoot]);
+  useEffect(() => preparedHouses.commit(nodes), [nodes]);
 
   // the beds' and gardens' plants: grown in 3D from the planting cards, as the village's (X2 hand-over; cards hidden)
   const vegRef = useRef<VillageVegetation | null>(null);
@@ -145,7 +151,11 @@ export function VillageHouses({ villageRoot, tier }: { villageRoot: Object3D; ti
       };
     }
     nodes.root.updateMatrixWorld(true);
-    void createVegetation(nodes.root, tier, mode, () => dead, { flowersOnly: true })
+    void createVegetation(nodes.root, tier, mode, () => dead, {
+      flowersOnly: true,
+      // the beds' flowers are laid out off the page (1.9 s of a slow phone's entry)
+      makeWorker: () => new Worker(new URL("../veg/crownWorker.ts", import.meta.url), { type: "module" }),
+    })
       .then((v) => {
         if (!v) return;
         if (dead) {
@@ -224,6 +234,7 @@ export function VillageHouses({ villageRoot, tier }: { villageRoot: Object3D; ti
     }
     return () => {
       if (import.meta.env.DEV) delete window.__cvHouses;
+      preparedHouses.release(nodes);
       disposeHouses(nodes);
     };
   }, [nodes, tier, signs]);

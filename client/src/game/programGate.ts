@@ -63,6 +63,8 @@ function programReady(p: ProgramLike): boolean {
 
 /** How long (ms) an object may be held back before three draws it its own way (it waits for the compile). */
 export const MAX_SKIP_MS = 3000;
+/** The same behind a loading screen: frames are seconds apart there, and a wait forced short is a texture decoded in the middle of a frame. */
+export const VEILED_MAX_SKIP_MS = 12_000;
 /** Bytes of never-drawn geometry a frame may upload (its first draw copies its buffers to the GPU). */
 export const GEOMETRY_BYTES_PER_FRAME = 4 * 1024 * 1024;
 /** The same on a touch device (a phone's CPU copies them several times slower: a 4 MB frame cost ~100 ms at 4x). */
@@ -354,6 +356,9 @@ export function installProgramGate(
     // a material with its own clipping planes (a bench sitter): renderer.compile cannot make its variant (three sets the
     // clipping state per material only inside render), so it goes three's way
     if (material.clippingPlanes && material.clippingPlanes.length > 0) return original.call(this, camera, scene, geometry, material, object, group);
+    // a full-screen pass (the post chain's, a PMREM's): three draws one bare mesh whose material is swapped for each
+    // pass, so the compile after the frame made the last one's program again and the others were held until they were forced (the entry's screen waited seconds for the bloom, 2026-12-02)
+    if (scene && (scene as Partial<Scene>).isScene !== true) return original.call(this, camera, scene, geometry, material, object, group);
     // a shadow pass (three passes no scene): gated the same way, its compile made against the scene three takes its lights from
     const shadow = scene === null;
     const lightsFrom = shadow ? (renders[renders.length - 1] ?? lastRender) : null;
@@ -424,7 +429,7 @@ export function installProgramGate(
     const at = now();
     const since = t.since.get(variant);
     if (since === undefined) t.since.set(variant, at);
-    else if (at - since > MAX_SKIP_MS) {
+    else if (at - since > (renderersBehindLoadingVeil.has(gl) ? VEILED_MAX_SKIP_MS : MAX_SKIP_MS)) {
       stats.forced++;
       t.programs.set(variant, { isReady: () => true });
       return original.call(this, camera, scene, geometry, material, object, group);

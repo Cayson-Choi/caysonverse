@@ -159,11 +159,15 @@ export interface CrownGrower {
   dispose(): void;
 }
 
-/** How many workers (each a thread of its own): at most 4, one fewer than the device's cores. */
-function workerCount(): number {
-  const cores = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 2 : 2;
-  return Math.max(1, Math.min(4, cores - 1));
+/**
+ * How many workers (each a thread of its own), one fewer than the device's cores: at most 4 on a phone or tablet, 6 on a PC (its
+ * entry waited for the crowns with the page idle).
+ */
+export function workerCount(cores: number, touch: boolean): number {
+  return Math.max(1, Math.min(touch ? 4 : 6, cores - 1));
 }
+const deviceWorkers = (): number =>
+  typeof navigator === "undefined" ? 1 : workerCount(navigator.hardwareConcurrency || 2, (navigator.maxTouchPoints ?? 0) > 0);
 
 /** Crowns a worker holds at a time (one growing, one waiting: it never idles for a round trip). */
 const CROWNS_IN_FLIGHT = 2;
@@ -172,7 +176,7 @@ const CROWNS_IN_FLIGHT = 2;
  * The workers start loading at once (made at the build's start, they are ready by the time the crowns are asked for);
  * `init` hands them the envelopes and houses once the build knows them.
  */
-export function createCrownGrower(makeWorker?: () => Worker): CrownGrower {
+export function createCrownGrower(makeWorker?: () => Worker, most = Infinity): CrownGrower {
   let envs: Envelope[] = [];
   let boxes: Box[] = [];
   const inline: CrownGrower = {
@@ -189,7 +193,7 @@ export function createCrownGrower(makeWorker?: () => Worker): CrownGrower {
   if (!makeWorker || typeof Worker === "undefined") return inline;
   let workers: Worker[];
   try {
-    workers = Array.from({ length: workerCount() }, makeWorker);
+    workers = Array.from({ length: Math.min(most, deviceWorkers()) }, makeWorker);
   } catch {
     return inline;
   }

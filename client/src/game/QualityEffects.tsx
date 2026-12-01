@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef } from "react";
+import { setFrameTarget } from "./compileSafely";
+import { useLayoutEffect, useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { ACESFilmicToneMapping, NeutralToneMapping, Vector2 } from "three";
 import { isTouchDevice } from "../device";
@@ -65,10 +66,15 @@ function markStep(level: number, scale: number): void {
  */
 function PostEffects({ setting }: { setting: GraphicsSetting }) {
   const chain = useMemo(() => new PostChain(BLOOM), []);
-  useEffect(() => {
+  // (a layout effect: before the scene's own warm-ups, which run in effects)
+  useLayoutEffect(() => {
     activeChain = chain;
+    setFrameTarget(chain.target);
     return () => {
-      if (activeChain === chain) activeChain = null;
+      if (activeChain === chain) {
+        activeChain = null;
+        setFrameTarget(null);
+      }
       chain.dispose();
     };
   }, [chain]);

@@ -168,3 +168,16 @@ describe("programGate: released programs", () => {
     expect(draw).toHaveBeenCalled(); // the released program does not hold the draw back either
   });
 });
+
+describe("a full-screen pass", () => {
+  it("is never held: three draws one bare mesh, its material swapped for each pass", () => {
+    const f = fakeRenderer();
+    const gate = installProgramGate(f.gl, () => 0);
+    const mesh = new Mesh(new BufferGeometry(), new MeshStandardMaterial());
+    mesh.name = "bloom";
+    rbd(f.gl, new PerspectiveCamera(), mesh as unknown as Scene, mesh.geometry, mesh.material as MeshStandardMaterial, mesh, null);
+    expect(f.drawn).toEqual(["bloom"]);
+    expect(gate.stats.held).toBe(0);
+    gate.uninstall();
+  });
+});

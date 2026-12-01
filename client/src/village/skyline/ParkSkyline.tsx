@@ -275,13 +275,13 @@ export function ParkSkyline({ tier }: { tier: VillageTier }) {
     let dead = false;
     built.wheelPoints.visible = true;
     built.staticPoints.visible = true;
-    void compileSafely(gl, built.root, camera).then(() => {
+    void compileSafely(gl, built.root, camera, scene).then(() => {
       if (!dead) setReady(true);
     });
     return () => {
       dead = true;
     };
-  }, [built, gl, camera]);
+  }, [built, gl, camera, scene]);
 
   useEffect(() => {
     if (!import.meta.env.DEV) return;

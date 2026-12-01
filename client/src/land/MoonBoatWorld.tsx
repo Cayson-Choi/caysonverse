@@ -65,6 +65,7 @@ export function MoonBoatWorld({ all }: { all: Texture[] }) {
   const ready = useRideBuilds().moon;
   const gl = useThree((s) => s.gl);
   const cam = useThree((s) => s.camera);
+  const getScene = useThree((s) => s.get);
   const root = useRef<Group>(null);
   const boatRef = useRef<Group>(null);
   const mats = useMemo<Record<MatKey, Material>>(() => {
@@ -140,7 +141,7 @@ export function MoonBoatWorld({ all }: { all: Texture[] }) {
   useEffect(() => {
     const t = window.setTimeout(() => {
       try {
-        if (root.current) void compileSafely(gl, root.current, cam);
+        if (root.current) void compileSafely(gl, root.current, cam, getScene().scene);
       } catch {
         /* an optimisation only */
       }
