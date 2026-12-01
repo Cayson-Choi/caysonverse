@@ -32,7 +32,11 @@ import {
 import { isTouchDevice } from "../device";
 import { CoasterWorld } from "./CoasterWorld";
 import { CarouselWorld } from "./CarouselWorld";
-import { parkReady, setParkReady, setParkStage } from "./parkReady";
+import { useParkReady, parkReady, setParkReady, setParkStage } from "./parkReady";
+import { holdRideBuilds } from "./rideBuild";
+import { parkCleanStreak, parkDrawn } from "./parkDrawn";
+import { currentProgramGate } from "../game/ShaderGate";
+import { renderersBehindLoadingVeil } from "../game/programGate";
 import { WheelWorld } from "./WheelWorld";
 import { MoonBoatWorld } from "./MoonBoatWorld";
 import { DropTowerWorld } from "./DropTowerWorld";
@@ -500,20 +504,39 @@ function useSkyEnv(): Texture {
 
 /** Everything of 케이슨랜드 that stands in the park area (park-local metres). */
 /**
- * Marks the park ready (parkReady.ts: the loading veil lifts) once it has been drawn: three frames in a row with the park's draw calls on screen.
+ * Marks the park ready (parkReady.ts: the loading veil lifts) once it has been drawn: three clean frames in a row (nothing held back by the
+ * shader gate, nothing compiling; parkDrawn.ts). It used to read the renderer's draw calls: on the rich tier the last render of a frame is the post
+ * chain's one full-screen triangle, so it always read 1 and every PC waited out the 30 s safety (measured 2026-12-01: 30.9 s, the park drawn after 6).
  * Mounting is not enough: after it the shaders still compile for a few seconds on a phone and the frames show a bare sky (first-time-player review,
- * phone). A safety timeout lifts the veil anyway after 30 s.
+ * phone). A safety timeout (parkDrawn.ts) lifts the veil anyway.
  */
 function ParkReadyProbe() {
   const frames = useRef(0);
   const born = useRef(performance.now());
-  useFrame(({ gl }) => {
+  const seen = useRef(0);
+  const held = useRef(0);
+  const gl = useThree((s) => s.gl);
+  const done = useParkReady();
+  // behind the loading screen the shader gate does not have to keep the frames smooth
+  useLayoutEffect(() => {
+    if (done) return;
+    renderersBehindLoadingVeil.add(gl);
+    return () => {
+      renderersBehindLoadingVeil.delete(gl);
+    };
+  }, [gl, done]);
+  useFrame(() => {
     if (parkReady()) return;
-    if (gl.info.render.calls > 30) frames.current++;
-    else frames.current = 0;
+    // runs before this frame's render: the gate's counters are those of the frames drawn so far
+    const gate = currentProgramGate()?.stats;
+    const now = gate?.held ?? 0;
+    seen.current++;
+    frames.current = parkCleanStreak(frames.current, seen.current, now - held.current, gate?.pending ?? 0);
+    held.current = now;
     if (frames.current > 0) setParkStage(2);
-    if (frames.current >= 3 || performance.now() - born.current > 30_000) setParkReady(true);
+    if (parkDrawn(frames.current, performance.now() - born.current)) setParkReady(true);
   });
+  useEffect(() => holdRideBuilds(), []);
   useEffect(() => {
     setParkStage(1); // the files are in and the park is mounted: the loading screen's next line
     return () => {

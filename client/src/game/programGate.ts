@@ -67,7 +67,7 @@ export const MAX_SKIP_MS = 3000;
 export const GEOMETRY_BYTES_PER_FRAME = 4 * 1024 * 1024;
 /** The same on a touch device (a phone's CPU copies them several times slower: a 4 MB frame cost ~100 ms at 4x). */
 export const GEOMETRY_BYTES_PER_FRAME_TOUCH = 1.5 * 1024 * 1024;
-/** VeilFrameThrottle registers its renderer while the loading veil covers its village. */
+/** VeilFrameThrottle registers its renderer while the loading veil covers its village, the park while its loading screen does. */
 export const renderersBehindLoadingVeil = new WeakSet<WebGLRenderer>();
 const geometryBytesPerFrame = (): number =>
   typeof navigator !== "undefined" && (navigator.maxTouchPoints ?? 0) > 0 ? GEOMETRY_BYTES_PER_FRAME_TOUCH : GEOMETRY_BYTES_PER_FRAME;
@@ -77,6 +77,9 @@ const LOG = import.meta.env.DEV && typeof location !== "undefined" && new URLSea
 const MAX_COMPILES_PER_FLUSH = 2;
 /** Main-thread time (ms) one flush may spend starting compiles before it hands the thread back. */
 const FLUSH_SLICE_MS = 6;
+/** Behind a loading screen nobody sees a frame: a flush takes what a smooth game could not (the park's 130 programs at two a frame were 3 s). */
+export const VEILED_COMPILES_PER_FLUSH = 32;
+export const VEILED_FLUSH_SLICE_MS = 60;
 
 export function variantOf(object: Object3D, geometry: BufferGeometry): string {
   const o = object as Object3D & { isInstancedMesh?: boolean; isSkinnedMesh?: boolean; isBatchedMesh?: boolean };
@@ -246,10 +249,13 @@ export function installProgramGate(
     const prev = gl.getRenderTarget();
     const start = now();
     let started = 0;
+    const veiled = renderersBehindLoadingVeil.has(gl);
+    const maxCompiles = veiled ? VEILED_COMPILES_PER_FLUSH : MAX_COMPILES_PER_FLUSH;
+    const slice = veiled ? VEILED_FLUSH_SLICE_MS : FLUSH_SLICE_MS;
     for (const [key, job] of queue) {
       // a few a frame: three builds each shader's source on the main thread (a few ms each), and the GPU process compiles
       // them one after another; a synchronous call of a later frame waits for all those in flight. The held objects ask again.
-      if (started >= MAX_COMPILES_PER_FLUSH || now() - start > FLUSH_SLICE_MS) break;
+      if (started >= maxCompiles || now() - start > slice) break;
       queue.delete(key);
       const t = tracks.get(job.material);
       if (!t || t.programs.has(job.variant)) continue;
@@ -293,7 +299,7 @@ export function installProgramGate(
     // uploads: at least one a frame, more while the slice lasts
     let n = 0;
     for (const tex of uploads) {
-      if (n > 0 && now() - start > FLUSH_SLICE_MS) break;
+      if (n > 0 && now() - start > slice) break;
       uploads.delete(tex);
       if (isUploaded(tex)) continue;
       try {

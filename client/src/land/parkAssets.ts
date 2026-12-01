@@ -7,6 +7,7 @@ import { CAR_AO_URL, CAR_URL } from "./CoasterWorld";
 import { parkGateDoor } from "@caysonverse/shared/village/parkArea";
 import { isTouchDevice } from "../device";
 import { ALL_PARK_URLS } from "./pbr";
+import { rideBuildsStarted, startRideBuilds, useRideBuilds } from "./rideBuild";
 import { WHEEL_FRAME_URL, WHEEL_GONDOLA_URL, WHEEL_ROTOR_URL } from "./WheelWorld";
 
 /**
@@ -39,6 +40,7 @@ export function parkSingleTextureUrls(touch: boolean): string[] {
 let started = false;
 /** Start every park download (idempotent). Called when the player is near the gate and again when the park mounts. */
 export function preloadPark(touch: boolean): void {
+  startRideBuilds(); // (off the page; again after the park let them go)
   if (started) return;
   started = true;
   for (const u of PARK_GLB_URLS) useGLTF.preload(u);
@@ -56,6 +58,7 @@ export function preloadPark(touch: boolean): void {
  */
 export function useParkAssets(touch: boolean): void {
   preloadPark(touch);
+  useRideBuilds();
   for (const u of PARK_GLB_URLS) useGLTF(u);
   useLoader(TextureLoader, ALL_PARK_URLS);
   for (const u of parkSingleTextureUrls(touch)) useLoader(TextureLoader, u);
@@ -66,7 +69,7 @@ export const PRELOAD_RANGE_M = 160;
 
 /** Called every frame in the village: starts the park's downloads (once per page) when the player is within PRELOAD_RANGE_M of the gate. */
 export function maybePreloadPark(x: number, z: number): void {
-  if (started || !Number.isFinite(x) || !Number.isFinite(z)) return;
+  if ((started && rideBuildsStarted()) || !Number.isFinite(x) || !Number.isFinite(z)) return;
   const g = parkGateDoor().pad;
   if (Math.hypot(x - g.x, z - g.z) > PRELOAD_RANGE_M) return;
   preloadPark(isTouchDevice);
