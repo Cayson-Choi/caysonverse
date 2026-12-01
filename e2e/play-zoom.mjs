@@ -81,7 +81,7 @@ const hudOthers = async (p) => {
   const btns = (await visibleButtons(p)).filter((b) => !/map-zoom/.test(b.cls));
   const extra = await p.page.evaluate(() => {
     const out = [];
-    for (const sel of [".cv-stick-zone:not(.is-ov)", ".cv-stick-base", ".cv-compass", ".cv-chat-field", ".cv-chat-toggle", ".cv-chat-rows", ".cv-emoji-fan", ".cv-emoji-palette", ".cv-hud-zone", ".cv-hud-people", ".cv-hud-right", ".cv-action-btn"]) {
+    for (const sel of [".cv-stick-zone:not(.is-ov)", ".cv-stick-base", ".cv-compass", ".cv-chat-field", ".cv-chat-toggle", ".cv-chat-rows", ".cv-emoji-fan", ".cv-emoji-palette", ".cv-hud-zone", ".cv-hud-people", ".cv-hud-right", ".cv-ride", ".cv-action-btn"]) {
       for (const e of document.querySelectorAll(sel)) {
         const cs = getComputedStyle(e);
         if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.05) continue;

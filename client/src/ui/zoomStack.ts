@@ -7,14 +7,15 @@ import type { Rect } from "./mapZoomPlace";
 
 /**
  * The HUD's controls on screen, for a zoom stack to keep clear of (the map's own chips and both stacks aside). The joystick's
- * touch circle counts (its box) while it takes touches: a thumb aimed at the stick must never land on + or −.
+ * touch circle counts (its box) while it takes touches: a thumb aimed at the stick must never land on + or −. The park's ride card
+ * counts whole (its padding and lines too, not only the buttons in it).
  */
 export function hudRects(self: HTMLElement | null): Rect[] {
   const out: Rect[] = [];
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   for (const e of document.querySelectorAll<HTMLElement>(
-    "button, input, textarea, [role=group], .cv-chat-rows, .cv-hud-zone, .cv-hud-people, .cv-compass, .cv-stick-zone:not(.is-ov)",
+    "button, input, textarea, [role=group], .cv-chat-rows, .cv-hud-zone, .cv-hud-people, .cv-compass, .cv-ride, .cv-stick-zone:not(.is-ov)",
   )) {
     if ((self && self.contains(e)) || e.closest(".cv-map-place, .cv-map-me, .cv-map-zoom")) continue;
     const r = e.getBoundingClientRect();
