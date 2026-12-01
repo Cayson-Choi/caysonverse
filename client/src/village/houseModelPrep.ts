@@ -1,3 +1,4 @@
+import { versionedUrl } from "./modelUrl";
 import { BufferAttribute, Color, Matrix4, RepeatWrapping, SRGBColorSpace, Vector3, type InstancedMesh, type Material, type Mesh, type MeshBasicMaterial, type Object3D, type Texture } from "three";
 import { isHouseMirrorMaterial, splitMirrorMesh } from "./houseMirror";
 import { isLampShadeMaterial, prepareBulbMesh, prepareShadeMesh, type HouseLamp } from "./houseLampGlow";
@@ -91,7 +92,7 @@ export const HOUSE_TEXTURE_DIR = "/textures/houses";
 export const HOUSE_TEXTURE_PREFIX = "T_h_";
 
 export function houseTextureUrl(name: string, tier: "high" | "low"): string {
-  return `${HOUSE_TEXTURE_DIR}/${tier === "high" ? "hi" : "lo"}/${name}.webp`;
+  return versionedUrl(`${HOUSE_TEXTURE_DIR}/${tier === "high" ? "hi" : "lo"}/${name}.webp`);
 }
 
 /** The shared albedo names a loaded house uses (the maps of its light-mapped materials named `T_h_*`), sorted. */

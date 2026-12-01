@@ -6,9 +6,10 @@
  * (u16 × 5), then 8 bytes a star, brightest first: HR u16 · RA u16 (×360°/65536) · Dec i16 (×90°/32767) · V u8 (/25 − 2)
  * · B−V u8 (/70 − 0.5; 255 = none). J2000.0 positions.
  */
+import { versionedUrl } from "../modelUrl";
 
 /** The file's address (a new format gets a new name, so a cached old file is never read as the new one). */
-export const STAR_CATALOG_URL = "/sky/stars.v1.bin";
+export const STAR_CATALOG_URL = versionedUrl("/sky/stars.v1.bin");
 
 /** The magnitudes the header's cumulative counts are for. */
 export const CATALOG_CUTS = [3, 4, 4.5, 5, 5.5] as const;

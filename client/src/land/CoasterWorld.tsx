@@ -1,3 +1,4 @@
+import { versionedUrl } from "../village/modelUrl";
 import { useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useGLTF, useTexture } from "@react-three/drei";
@@ -18,8 +19,8 @@ const DETAIL: TrackDetail = isTouchDevice ? "light" : "full";
 const CAR_SMALL_PARTS: ReadonlySet<string> = new Set(["car_rubber", "car_dark", "car_chrome", "car_pad"]);
 const CAR_DETAIL_M = 70;
 
-export const CAR_URL = "/models/land/coaster_car.glb";
-export const CAR_AO_URL = "/models/land/coaster_car_ao.webp";
+export const CAR_URL = versionedUrl("/models/land/coaster_car.glb");
+export const CAR_AO_URL = versionedUrl("/models/land/coaster_car_ao.webp");
 
 /**
  * The cars: the Blender model (tools/land/make_coaster_car.py), one InstancedMesh per material (paint, gold, white, chrome, pad, dark, rubber),

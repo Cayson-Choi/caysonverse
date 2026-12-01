@@ -1,3 +1,4 @@
+import { versionedUrl } from "../village/modelUrl";
 import { CanvasTexture, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, Vector2, type MeshStandardMaterialParameters } from "three";
 import { isTouchDevice } from "../device";
 
@@ -5,7 +6,7 @@ import { isTouchDevice } from "../device";
 export const PARK_SETS = ["Grass001", "PavingStones070", "Gravel023", "PaintedMetal013", "RoofingTiles013A", "Concrete034", "Plaster003", "PaintedPlaster017", "LeafyGrass", "WoodFloor051"] as const;
 export type ParkSet = (typeof PARK_SETS)[number];
 
-export const parkTextureUrls = (set: ParkSet): [string, string, string] => [`/textures/park/${set}_c.webp`, `/textures/park/${set}_n.webp`, `/textures/park/${set}_r.webp`];
+export const parkTextureUrls = (set: ParkSet): [string, string, string] => [versionedUrl(`/textures/park/${set}_c.webp`), versionedUrl(`/textures/park/${set}_n.webp`), versionedUrl(`/textures/park/${set}_r.webp`)];
 
 /** All the sets' maps in one list (the order `parkMaterial` reads them back). */
 export const ALL_PARK_URLS: string[] = PARK_SETS.flatMap((s) => parkTextureUrls(s));

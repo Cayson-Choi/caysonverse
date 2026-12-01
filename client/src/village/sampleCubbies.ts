@@ -1,3 +1,4 @@
+import { versionedUrl } from "./modelUrl";
 import { VILLAGE_LAYOUT, cubbyAnchors, type CubbyAnchor } from "@caysonverse/shared/village/villageLayout";
 import { SAMPLE_CUBBY_IDS, hashId, sampleFilledIds } from "@caysonverse/shared/village/sampleFill";
 
@@ -19,13 +20,13 @@ export { SAMPLE_CUBBY_IDS, hashId };
  */
 
 /** The placeholder portraits: one atlas of 4 x 4 tiles (128 x 160 px each), drawn by scripts/make-sample-photos.mjs. */
-export const SAMPLE_PHOTO_ATLAS = { url: "/village/sample-photos/atlas.webp", cols: 4, rows: 4, count: 16 } as const;
+export const SAMPLE_PHOTO_ATLAS = { url: versionedUrl("/village/sample-photos/atlas.webp"), cols: 4, rows: 4, count: 16 } as const;
 
 /**
  * The large hi-res portrait of the sample cubby (2026-11-17: the photo is the cubby's main object now, 45 % of its height, so the
  * 128 px atlas tile was too soft). 512 x 640 WebP, 4:5.
  */
-export const SAMPLE_PHOTO_URL = "/village/sample-photos/sample_1.webp";
+export const SAMPLE_PHOTO_URL = versionedUrl("/village/sample-photos/sample_1.webp");
 
 /** The props of memorial_props.glb (`prop__<kind>`). Since 2026-11-17 a cubby uses only frame_large, mum_vase and candle. */
 export type PropKind =

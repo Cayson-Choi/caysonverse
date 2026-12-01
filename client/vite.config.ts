@@ -6,10 +6,12 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
 /**
- * Content hash of every file under public/models, keyed by its URL path ("/models/village/village.glb" -> "1a2b3c4d5e").
+ * Content hash of every model, texture and sound under public/ (PUBLIC_VERSIONED), keyed by its URL path ("/models/village/village.glb" -> "1a2b3c4d5e").
  * Model URLs carry ?v=<hash> (client/src/village/modelUrl.ts), so a deploy that changes a model makes browsers fetch
- * the new file at once instead of reusing a day-old cached copy, and unchanged models stay cached.
+ * the new file at once, and unchanged files are never asked for again: a URL with ?v= is stored for 30 days without
+ * asking the server (client/vercel.json). The PBR library carries its own hashes (pbrManifest.generated.ts).
  */
+export const PUBLIC_VERSIONED = ["models", "textures/houses", "textures/park", "textures/memorial", "village", "audio", "sky"];
 export function modelHashes(): Record<string, string> {
   const root = fileURLToPath(new URL("./public", import.meta.url));
   const out: Record<string, string> = {};
@@ -17,11 +19,11 @@ export function modelHashes(): Record<string, string> {
     for (const name of readdirSync(dir)) {
       const p = join(dir, name);
       if (statSync(p).isDirectory()) walk(p);
-      else if (/\.(glb|webp|png|jpg|jpeg|ktx2|bin)$/i.test(name))
+      else if (/\.(glb|webp|png|jpg|jpeg|ktx2|bin|json|mp3)$/i.test(name))
         out["/" + relative(root, p).split(sep).join("/")] = createHash("md5").update(readFileSync(p)).digest("hex").slice(0, 10);
     }
   };
-  walk(join(root, "models"));
+  for (const dir of PUBLIC_VERSIONED) walk(join(root, dir));
   return out;
 }
 

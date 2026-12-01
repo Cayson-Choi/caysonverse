@@ -1,3 +1,4 @@
+import { versionedUrl } from "../village/modelUrl";
 import { compileSafely } from "../game/compileSafely";
 import { BulbHalos } from "./nightGlow";
 import { useEffect, useMemo, useRef } from "react";
@@ -10,9 +11,9 @@ import { partsOf } from "./CarouselWorld";
 import { parkMaterial, pickSet } from "./pbr";
 import { projectMetreUV } from "./parkShapes";
 
-export const WHEEL_ROTOR_URL = "/models/land/wheel_rotor.glb";
-export const WHEEL_FRAME_URL = "/models/land/wheel_frame.glb";
-export const WHEEL_GONDOLA_URL = "/models/land/wheel_gondola.glb";
+export const WHEEL_ROTOR_URL = versionedUrl("/models/land/wheel_rotor.glb");
+export const WHEEL_FRAME_URL = versionedUrl("/models/land/wheel_frame.glb");
+export const WHEEL_GONDOLA_URL = versionedUrl("/models/land/wheel_gondola.glb");
 const RIM_Z = 1.9;
 
 function signTexture(): CanvasTexture {

@@ -1,3 +1,4 @@
+import { versionedUrl } from "../village/modelUrl";
 import { compileSafely } from "../game/compileSafely";
 import { BulbHalos } from "./nightGlow";
 import { useEffect, useMemo, useRef } from "react";
@@ -23,12 +24,12 @@ import { parkMaterial, pickSet } from "./pbr";
 import { isTouchDevice } from "../device";
 import { Booth, type BoothSpec } from "./ParkBooth";
 
-export const CAROUSEL_STATIC_URL = "/models/land/carousel_static.glb";
-export const CAROUSEL_HORSE_URL = "/models/land/carousel_horse.glb";
-export const CAROUSEL_HORSE_LOD_URL = "/models/land/carousel_horse_lod.glb";
+export const CAROUSEL_STATIC_URL = versionedUrl("/models/land/carousel_static.glb");
+export const CAROUSEL_HORSE_URL = versionedUrl("/models/land/carousel_horse.glb");
+export const CAROUSEL_HORSE_LOD_URL = versionedUrl("/models/land/carousel_horse_lod.glb");
 /** Horses farther than this from the camera (m) draw as the low-poly horse (a third of the triangles). */
 const HORSE_LOD_M = isTouchDevice ? 12 : 22;
-export const CAROUSEL_CARRIAGE_URL = "/models/land/carousel_carriage.glb";
+export const CAROUSEL_CARRIAGE_URL = versionedUrl("/models/land/carousel_carriage.glb");
 
 /** The horse coats (multiplied onto the white paint): white, cream, chestnut, dapple grey, powder blue, rose. */
 const COATS: [number, number, number][] = [

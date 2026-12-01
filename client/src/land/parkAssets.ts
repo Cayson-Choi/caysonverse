@@ -1,3 +1,4 @@
+import { versionedUrl } from "../village/modelUrl";
 import { useGLTF } from "@react-three/drei";
 import { FileLoader, TextureLoader } from "three";
 import { useLoader } from "@react-three/fiber";
@@ -15,10 +16,10 @@ import { WHEEL_FRAME_URL, WHEEL_GONDOLA_URL, WHEEL_ROTOR_URL } from "./WheelWorl
  * useGLTF / useTexture suspended after the one before it, and every retry rebuilt the whole tree's geometry and sky from scratch —
  * seconds of main-thread work in a dozen discarded renders, none of it behind the curtain).
  */
-export const PARK_MARBLE_URL_LO = "/textures/houses/lo/T_h_stone.webp";
-export const PARK_MARBLE_URL_HI = "/textures/houses/hi/T_h_stone.webp";
-export const PARK_PINE_URL_LO = "/textures/houses/lo/T_h_wood_pine.webp";
-export const PARK_PINE_URL_HI = "/textures/houses/hi/T_h_wood_pine.webp";
+export const PARK_MARBLE_URL_LO = versionedUrl("/textures/houses/lo/T_h_stone.webp");
+export const PARK_MARBLE_URL_HI = versionedUrl("/textures/houses/hi/T_h_stone.webp");
+export const PARK_PINE_URL_LO = versionedUrl("/textures/houses/lo/T_h_wood_pine.webp");
+export const PARK_PINE_URL_HI = versionedUrl("/textures/houses/hi/T_h_wood_pine.webp");
 
 export const PARK_GLB_URLS: readonly string[] = [
   CAR_URL,

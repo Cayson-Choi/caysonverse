@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { versionedUrl } from "./modelUrl";
 import { BoxGeometry, BufferAttribute, BufferGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Texture } from "three";
 import { houseFiles } from "@caysonverse/shared/village/houseAreas";
 import { applyHouseTextures, disposeHouse, disposeLoadedHouse, dressLoadedHouse, houseSharedTextureNames, houseTextureUrl, houseUrls, houseViewMapping, houseWantsLightmap, houseWantsView, isHouseLightmapMaterial, prepareHouse, solidTriangles, HOUSE_CEILING_MATERIAL, HOUSE_VIEW_MATERIAL } from "./houseModelPrep";
@@ -176,8 +177,8 @@ describe("the shared photo-real albedos (realism pass 2026-11-17)", () => {
   it("lists the T_h_* albedos a house uses, once each, and builds their URLs by tier", () => {
     const { root } = texturedHouse();
     expect(houseSharedTextureNames(root)).toEqual(["T_h_floor_oak"]);
-    expect(houseTextureUrl("T_h_floor_oak", "high")).toBe("/textures/houses/hi/T_h_floor_oak.webp");
-    expect(houseTextureUrl("T_h_floor_oak", "low")).toBe("/textures/houses/lo/T_h_floor_oak.webp");
+    expect(houseTextureUrl("T_h_floor_oak", "high")).toBe(versionedUrl("/textures/houses/hi/T_h_floor_oak.webp"));
+    expect(houseTextureUrl("T_h_floor_oak", "low")).toBe(versionedUrl("/textures/houses/lo/T_h_floor_oak.webp"));
   });
 
   it("swaps the GLB's small copy for the shared file once, keeping its repeat, and frees the small copy", () => {

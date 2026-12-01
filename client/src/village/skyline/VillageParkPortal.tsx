@@ -12,6 +12,7 @@
  *
  * Cost: one draw call, 2 triangles, three 2048 x 1024 pictures (1024 x 512 on a phone; day, dusk, night).
  */
+import { versionedUrl } from "../modelUrl";
 import { useEffect, useMemo } from "react";
 import { useFrame, useLoader } from "@react-three/fiber";
 import { ClampToEdgeWrapping, LinearFilter, PlaneGeometry, ShaderMaterial, SRGBColorSpace, TextureLoader, Vector2, Vector4, type Texture } from "three";
@@ -36,7 +37,7 @@ export const PARK_PORTAL = Object.freeze({
   gap: { z: VILLAGE_WALL_FRONT_Z + 2 * WALL.halfThickness, top: 9.5 },
 });
 
-const urls = (low: boolean) => ["day", "dusk", "night"].map((t) => `/textures/park/park_view_${t}${low ? "_1k" : ""}.webp`);
+const urls = (low: boolean) => ["day", "dusk", "night"].map((t) => versionedUrl(`/textures/park/park_view_${t}${low ? "_1k" : ""}.webp`));
 
 const VERT = /* glsl */ `
 varying vec3 vWorld;

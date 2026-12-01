@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { allFigureStars } from "@caysonverse/shared/village/constellations";
-import { CATALOG_CUTS, countUpTo, loadStarCatalog, parseStarCatalog, resetStarCatalogCache } from "./starCatalog";
+import { CATALOG_CUTS, STAR_CATALOG_URL, countUpTo, loadStarCatalog, parseStarCatalog, resetStarCatalogCache } from "./starCatalog";
 import { colourSaturation, starColour, starGain, starSizePx } from "./starShader";
 
 const FILE = fileURLToPath(new URL("../../../public/sky/stars.v1.bin", import.meta.url));
@@ -123,7 +123,7 @@ describe("loadStarCatalog", () => {
     expect(a).toBe(b);
     expect(await loadStarCatalog(fetchFn)).toBe(a);
     expect(fetchFn).toHaveBeenCalledTimes(1);
-    expect(fetchFn).toHaveBeenCalledWith("/sky/stars.v1.bin");
+    expect(fetchFn).toHaveBeenCalledWith(STAR_CATALOG_URL);
   });
 
   it("forgets a failed request, so a later call tries again", async () => {

@@ -113,7 +113,7 @@ function apply(l: Lamps, s: LampState, ctx: CanvasRenderingContext2D | null, tex
 }
 
 /** The signal heads' housings (M_sig_black): a flat near-black in the file. Powder-coated graphite steel with orange-peel relief. */
-const SIG_PAINT_URLS = ["/textures/park/PaintedMetal013_n.webp", "/textures/park/PaintedMetal013_r.webp"] as const;
+const SIG_PAINT_URLS = [versionedUrl("/textures/park/PaintedMetal013_n.webp"), versionedUrl("/textures/park/PaintedMetal013_r.webp")] as const;
 
 /** A small sticker (canvas): a yellow service label with a bar code. */
 function stickerTexture(): CanvasTexture {

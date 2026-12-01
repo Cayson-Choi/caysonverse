@@ -32,6 +32,7 @@
  *  - A remount (a reconnect re-keys the scene) carries "the music had started" over, so it plays again without a new
  *    tap where the browser allows it (final review m3).
  */
+import { versionedUrl } from "./modelUrl";
 import {
   onVillageAudioState,
   resumeVillageAudio,
@@ -40,7 +41,7 @@ import {
   type GainSink,
 } from "./villageAudio";
 
-export const BGM_SRC = "/audio/village/village_bgm1.mp3";
+export const BGM_SRC = versionedUrl("/audio/village/village_bgm1.mp3");
 export const BGM_STORAGE_KEY = "cv-village-bgm";
 export const BGM_LEVEL_OUTSIDE = 0.35;
 export const BGM_LEVEL_HALL = 0.15;

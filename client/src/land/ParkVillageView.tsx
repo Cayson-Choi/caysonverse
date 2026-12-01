@@ -12,6 +12,7 @@
  * Cost: one draw call, 48 triangles, three 2048 x 512 textures (1024 x 256 on a phone), not mipmapped: ~12 MB (3 MB) of GPU memory.
  * Only drawn while the camera is below the wall's top: from a ride, high up, the strip would be seen for the flat curtain it is.
  */
+import { versionedUrl } from "../village/modelUrl";
 import { useEffect, useMemo, useRef } from "react";
 import { useFrame, useLoader } from "@react-three/fiber";
 import { BufferGeometry, ClampToEdgeWrapping, Float32BufferAttribute, LinearFilter, ShaderMaterial, SRGBColorSpace, TextureLoader, type Mesh, type Texture } from "three";
@@ -25,7 +26,7 @@ export const VILLAGE_VIEW = Object.freeze({ radius: 60, bottom: 0, top: 15, span
 /** The camera height (m) above which the strip is not drawn (the wall-walk's height: from above it the curtain would show its edge). */
 export const VILLAGE_VIEW_MAX_EYE = WALL.walk;
 
-const urls = (low: boolean) => ["day", "dusk", "night"].map((t) => `/textures/park/village_view_${t}${low ? "_1k" : ""}.webp`);
+const urls = (low: boolean) => ["day", "dusk", "night"].map((t) => versionedUrl(`/textures/park/village_view_${t}${low ? "_1k" : ""}.webp`));
 
 /**
  * The part of the cylinder that stands beyond the north wall (the rest would stand inside the park): bearings from north whose point
