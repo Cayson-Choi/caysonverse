@@ -6,7 +6,7 @@
  */
 import type { Envelope } from "./crownGrowth";
 import type { Box } from "./crownSpace";
-import { floraTransfers, growFrom, layFlora, makeTextures, textureTransfers, transfersOf, type WorkerIn, type WorkerOut } from "./crownGrow";
+import { floraTransfers, growFrom, leanResult, layFlora, makeTextures, textureTransfers, transfersOf, type WorkerIn, type WorkerOut } from "./crownGrow";
 
 let envs: Envelope[] = [];
 let boxes: Box[] = [];
@@ -34,7 +34,7 @@ scope.onmessage = (e: MessageEvent<WorkerIn>) => {
   }
   try {
     const t0 = performance.now();
-    const result = growFrom(m.req, envs, boxes, true);
+    const result = leanResult(growFrom(m.req, envs, boxes, true));
     // DEV: how long the growth took here (the page's __cvCrownTimes)
     if (import.meta.env.DEV) (result as { ms?: number }).ms = performance.now() - t0;
     scope.postMessage({ type: "crown", id: m.id, result } satisfies WorkerOut, transfersOf(result));

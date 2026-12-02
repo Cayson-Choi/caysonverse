@@ -1175,7 +1175,7 @@ export class VillageVegetation {
       addConn(made?.conn ?? cherryConnection(crown));
       stats.bunches += crown.bunches.length * places.length;
       const geo = twigGeo(crown.twigs, crown.skeleton, made);
-      stats.trees[kind].twigs += crown.twigs.length * places.length;
+      stats.trees[kind].twigs += (made?.twigCount ?? crown.twigs.length) * places.length;
       for (const { xf, i } of places) {
         const d = addTree(`${kind}_${crown.skeleton.index}_${i}`, "blossom", kind, crown.bunches, bunchMatrix, bunchTint, crown.bounds, xf, ch);
         d.twig = twigObject(geo, xf, `veg_twigs_${d.name}`, twigMatOf(crown.skeleton));
@@ -1185,7 +1185,7 @@ export class VillageVegetation {
       addConn(made?.conn ?? leafConnection(crown));
       const cls: DrawClass = asClass ?? (crown.kind === "willow" ? "willow" : "leaf");
       const geo = twigGeo(crown.twigs, crown.skeleton, made);
-      stats.trees[kind].twigs += crown.twigs.length * places.length;
+      stats.trees[kind].twigs += (made?.twigCount ?? crown.twigs.length) * places.length;
       for (const { xf, i } of places) {
         const d = addTree(`${kind}_${crown.skeleton.index}_${i}`, cls, kind, crown.leaves, leafMatrix, leafTint, crown.bounds, xf, gr);
         d.twig = twigObject(geo, xf, `veg_twigs_${d.name}`, twigMatOf(crown.skeleton));
@@ -1321,7 +1321,7 @@ export class VillageVegetation {
     jobs.sort((p, q) => p.d - q.d);
     // every crown asked for at once (nearest first): the workers grow them in that order while the page draws
     grower.init(allEnvs, boxes);
-    const crowns = jobs.map((j) => grower.grow(j.req));
+    const crowns: Array<Promise<GrowResult> | null> = jobs.map((j) => grower.grow(j.req));
     dressFlora(await floraJob);
     if (await step("placement")) return v.abandon();
     // the vegetation is shown now (the flowers, and each tree as it comes)
@@ -1331,6 +1331,7 @@ export class VillageVegetation {
     try {
       for (let j = 0; j < jobs.length; j++) {
         const made = await crowns[j]!;
+        crowns[j] = null; // (let it go once drawn)
         if (import.meta.env.DEV) ((globalThis as { __cvCrownTimes?: unknown[] }).__cvCrownTimes ??= []).push([jobs[j]!.name, Math.round((made as { ms?: number }).ms ?? -1), Math.round(performance.now())]);
         if (cancelled()) return v.abandon();
         jobs[j]!.draw(made);

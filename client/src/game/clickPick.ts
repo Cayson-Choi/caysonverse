@@ -328,23 +328,29 @@ const CELL_MIN_TRIANGLES = 2000;
 /** About this many triangles to a cell. */
 const CELL_TRIANGLES = 256;
 
-/** One cell: its triangles as a geometry sharing the mesh's attributes (three's raycast then does the rest), and its box. */
-interface Cell {
-  geometry: BufferGeometry;
-  box: Box3;
+/**
+ * A large mesh's cells, packed: cell c holds the triangles order[start[c]] .. order[start[c + 1] - 1]; box its six numbers each
+ * (min, max). One number a triangle (a geometry and an index of its own for each cell took over 100 MB in the park, 2026-12-02).
+ */
+interface Cells {
+  order: Uint32Array;
+  start: Uint32Array;
+  box: Float64Array;
+  /** each triangle's material (its group's); null without groups */
+  material: Uint16Array | null;
 }
 
-const cellCache = new WeakMap<BufferGeometry, Cell[] | null>();
+const cellCache = new WeakMap<BufferGeometry, Cells | null>();
 
 /**
  * A large geometry split into a grid of cells over its box (x and z), each triangle in the cell of its centroid, each
  * cell's box the exact box of its triangles (so a triangle across two cells is still inside its own cell's box). A
  * geometry with groups (several materials) keeps them per cell. Null for a small geometry or one with morph targets.
  */
-function cellsOf(geometry: BufferGeometry): Cell[] | null {
+function cellsOf(geometry: BufferGeometry): Cells | null {
   const cached = cellCache.get(geometry);
   if (cached !== undefined) return cached;
-  let cells: Cell[] | null = null;
+  let cells: Cells | null = null;
   const pos = geometry.attributes.position;
   const index = geometry.index;
   const tris = pos ? Math.floor((index ? index.count : pos.count) / 3) : 0;
@@ -354,54 +360,105 @@ function cellsOf(geometry: BufferGeometry): Cell[] | null {
     const g = Math.min(32, Math.max(2, Math.ceil(Math.sqrt(tris / CELL_TRIANGLES))));
     const sx = Math.max(bb.max.x - bb.min.x, 1e-6);
     const sz = Math.max(bb.max.z - bb.min.z, 1e-6);
-    const vertex = (t: number, k: number) => (index ? index.getX(3 * t + k) : 3 * t + k);
-    // each triangle's material (its group's)
-    const material = new Uint16Array(tris);
-    for (const group of geometry.groups) {
-      const end = Math.min(tris, Math.floor((group.start + group.count) / 3));
-      for (let t = Math.floor(group.start / 3); t < end; t++) material[t] = group.materialIndex ?? 0;
+    let material: Uint16Array | null = null;
+    if (geometry.groups.length > 0) {
+      material = new Uint16Array(tris);
+      for (const group of geometry.groups) {
+        const end = Math.min(tris, Math.floor((group.start + group.count) / 3));
+        for (let t = Math.floor(group.start / 3); t < end; t++) material[t] = group.materialIndex ?? 0;
+      }
     }
-    const members: number[][] = Array.from({ length: g * g }, () => []);
+    // the cell of each triangle, how many each has, then the triangles laid out cell by cell in their own order
+    const cellOf = new Uint16Array(tris);
+    const counts = new Uint32Array(g * g);
     for (let t = 0; t < tris; t++) {
       let cx = 0;
       let cz = 0;
       for (let k = 0; k < 3; k++) {
-        const v = vertex(t, k);
+        const v = index ? index.getX(3 * t + k) : 3 * t + k;
         cx += pos.getX(v);
         cz += pos.getZ(v);
       }
       const i = Math.min(g - 1, Math.max(0, Math.floor(((cx / 3 - bb.min.x) / sx) * g)));
       const j = Math.min(g - 1, Math.max(0, Math.floor(((cz / 3 - bb.min.z) / sz) * g)));
-      members[j * g + i].push(t);
+      cellOf[t] = j * g + i;
+      counts[j * g + i]++;
     }
-    cells = [];
-    for (const list of members) {
-      if (list.length === 0) continue;
-      if (geometry.groups.length > 0) list.sort((a, b) => material[a] - material[b]);
-      const idx = new Uint32Array(list.length * 3);
-      const cellBox = new Box3();
-      const groups: Array<{ start: number; count: number; materialIndex: number }> = [];
-      list.forEach((t, n) => {
-        for (let k = 0; k < 3; k++) {
-          const v = vertex(t, k);
-          idx[3 * n + k] = v;
-          cellBox.expandByPoint(vtx.fromBufferAttribute(pos, v));
-        }
-        const last = groups[groups.length - 1];
-        if (last && last.materialIndex === material[t]) last.count += 3;
-        else groups.push({ start: 3 * n, count: 3, materialIndex: material[t] });
-      });
-      const cell = new BufferGeometry();
-      for (const name of Object.keys(geometry.attributes)) cell.setAttribute(name, geometry.attributes[name]);
-      cell.setIndex(new BufferAttribute(idx, 1));
-      if (geometry.groups.length > 0) for (const gr of groups) cell.addGroup(gr.start, gr.count, gr.materialIndex);
-      cell.boundingBox = cellBox;
-      cell.boundingSphere = cellBox.getBoundingSphere(new Sphere());
-      cells.push({ geometry: cell, box: cellBox });
+    const slot = new Uint32Array(g * g); // a filled cell's number
+    let n = 0;
+    for (let c = 0; c < g * g; c++) if (counts[c] > 0) slot[c] = n++;
+    const start = new Uint32Array(n + 1);
+    for (let c = 0; c < g * g; c++) if (counts[c] > 0) start[slot[c] + 1] = start[slot[c]] + counts[c];
+    const at = start.slice(0, n);
+    const order = new Uint32Array(tris);
+    const box = new Float64Array(n * 6);
+    for (let c = 0; c < n; c++) {
+      box.fill(Infinity, 6 * c, 6 * c + 3);
+      box.fill(-Infinity, 6 * c + 3, 6 * c + 6);
     }
+    for (let t = 0; t < tris; t++) {
+      const c = slot[cellOf[t]];
+      order[at[c]++] = t;
+      const b = 6 * c;
+      for (let k = 0; k < 3; k++) {
+        const v = index ? index.getX(3 * t + k) : 3 * t + k;
+        const x = pos.getX(v);
+        const y = pos.getY(v);
+        const z = pos.getZ(v);
+        if (x < box[b]) box[b] = x;
+        if (y < box[b + 1]) box[b + 1] = y;
+        if (z < box[b + 2]) box[b + 2] = z;
+        if (x > box[b + 3]) box[b + 3] = x;
+        if (y > box[b + 4]) box[b + 4] = y;
+        if (z > box[b + 5]) box[b + 5] = z;
+      }
+    }
+    if (material) {
+      const mat = material;
+      for (let c = 0; c < n; c++) order.subarray(start[c], start[c + 1]).sort((a, b) => mat[a] - mat[b] || a - b);
+    }
+    cells = { order, start, box, material };
   }
   cellCache.set(geometry, cells);
   return cells;
+}
+
+const cellBox = new Box3();
+function boxOfCell(cells: Cells, c: number): Box3 {
+  const b = cells.box;
+  cellBox.min.set(b[6 * c], b[6 * c + 1], b[6 * c + 2]);
+  cellBox.max.set(b[6 * c + 3], b[6 * c + 4], b[6 * c + 5]);
+  return cellBox;
+}
+
+/** The one geometry every cell is raycast through: the mesh's own attributes, the cell's triangles as its index, its groups and box. */
+const cellGeometry = new BufferGeometry();
+cellGeometry.boundingBox = new Box3();
+cellGeometry.boundingSphere = new Sphere();
+let cellIndex = new BufferAttribute(new Uint32Array(3 * 1024), 1);
+
+function useCell(source: BufferGeometry, cells: Cells, c: number): void {
+  const { order, start, material } = cells;
+  const from = start[c];
+  const count = start[c + 1] - from;
+  if (cellIndex.array.length < 3 * count) cellIndex = new BufferAttribute(new Uint32Array(6 * count), 1);
+  const out = cellIndex.array as Uint32Array;
+  const index = source.index;
+  cellGeometry.clearGroups();
+  for (let n = 0; n < count; n++) {
+    const t = order[from + n];
+    for (let k = 0; k < 3; k++) out[3 * n + k] = index ? index.getX(3 * t + k) : 3 * t + k;
+    if (!material) continue;
+    const last = cellGeometry.groups[cellGeometry.groups.length - 1];
+    if (last && last.materialIndex === material[t]) last.count += 3;
+    else cellGeometry.addGroup(3 * n, 3, material[t]);
+  }
+  cellGeometry.attributes = source.attributes;
+  cellGeometry.index = cellIndex;
+  cellGeometry.setDrawRange(0, 3 * count);
+  boxOfCell(cells, c);
+  cellGeometry.boundingBox!.copy(cellBox);
+  cellBox.getBoundingSphere(cellGeometry.boundingSphere!);
 }
 
 const cellMesh = new Mesh();
@@ -409,10 +466,10 @@ const meshInverse = new Matrix4();
 const cellRay = new Ray();
 const cellEntry = new Vector3();
 const cellBoxWorld = new Box3();
-const cellOrder: Array<{ cell: Cell; at: number }> = [];
+const cellOrder: Array<{ c: number; at: number }> = [];
 
 /** A large mesh, cell by cell along the ray: nearest cell first, none past the best hit, the limit or (outside the area) its entry. */
-function raycastCells(mesh: Mesh, cells: Cell[], raycaster: Raycaster, limit: number, blocker: boolean, span: Span | null): void {
+function raycastCells(mesh: Mesh, cells: Cells, raycaster: Raycaster, limit: number, blocker: boolean, span: Span | null): void {
   meshInverse.copy(mesh.matrixWorld).invert();
   cellRay.copy(raycaster.ray).applyMatrix4(meshInverse);
   // world metres per local unit along the ray (Ray.applyMatrix4 hands the local direction back normalised)
@@ -420,22 +477,23 @@ function raycastCells(mesh: Mesh, cells: Cell[], raycaster: Raycaster, limit: nu
   const d = cellRay.direction;
   const perUnit = Math.hypot(e[0] * d.x + e[4] * d.y + e[8] * d.z, e[1] * d.x + e[5] * d.y + e[9] * d.z, e[2] * d.x + e[6] * d.y + e[10] * d.z);
   cellOrder.length = 0;
-  for (const cell of cells) {
-    if (!cellRay.intersectBox(cell.box, cellEntry)) continue;
+  for (let c = 0; c + 1 < cells.start.length; c++) {
+    if (!cellRay.intersectBox(boxOfCell(cells, c), cellEntry)) continue;
     const at = cellEntry.distanceTo(cellRay.origin) * perUnit;
     if (at > limit || at >= best.distance) continue;
     if (span) {
-      cellBoxWorld.copy(cell.box).applyMatrix4(mesh.matrixWorld);
+      cellBoxWorld.copy(cellBox).applyMatrix4(mesh.matrixWorld);
       if (outsideSpan(cellBoxWorld, span) && at >= span.enter) continue;
     }
-    cellOrder.push({ cell, at });
+    cellOrder.push({ c, at });
   }
   cellOrder.sort((a, b) => a.at - b.at);
   cellMesh.material = mesh.material;
   cellMesh.matrixWorld.copy(mesh.matrixWorld);
-  for (const { cell, at } of cellOrder) {
+  for (const { c, at } of cellOrder) {
     if (at >= best.distance) break;
-    cellMesh.geometry = cell.geometry;
+    useCell(mesh.geometry, cells, c);
+    cellMesh.geometry = cellGeometry;
     hits.length = 0;
     cellMesh.raycast(raycaster, hits);
     for (const hit of hits) {
@@ -443,6 +501,8 @@ function raycastCells(mesh: Mesh, cells: Cell[], raycaster: Raycaster, limit: nu
       consider(hit, limit, blocker);
     }
   }
+  // (nothing of the mesh is held on to)
+  cellGeometry.attributes = {};
 }
 
 /**
@@ -453,9 +513,15 @@ export function warmPick(root: Object3D, budgetMs = 6): boolean {
   const t0 = performance.now();
   let done = true;
   let worked = false; // at least one thing a call, whatever the budget
-  root.traverse((o) => {
+  const visit = (o: Object3D): void => {
+    // what a click never meets (collect) needs no preparing: the crowns' and lawns' cells were tens of MB
+    if (o.userData?.[CLICK_PICK_KEY] === "ignore") return;
+    prepare(o);
+    for (const child of o.children) visit(child);
+  };
+  const prepare = (o: Object3D): void => {
     const mesh = o as Mesh;
-    if (!mesh.isMesh) return;
+    if (!mesh.isMesh || o.name.startsWith("col__") || drawsNothing(mesh)) return;
     const skinned = o as unknown as SkinnedMesh;
     if (skinned.isSkinnedMesh) {
       // a body's bone boxes and triangle lists (an avatar that joins later is met by a later call)
@@ -483,7 +549,8 @@ export function warmPick(root: Object3D, budgetMs = 6): boolean {
     worked = true;
     if (cellsPending) cellsOf(mesh.geometry);
     for (const tex of textures) texelAt(tex, uvScratch.set(0, 0), 3);
-  });
+  };
+  visit(root);
   return done;
 }
 
