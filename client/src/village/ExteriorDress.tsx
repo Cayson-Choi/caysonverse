@@ -17,7 +17,7 @@ import {
   type WebGLRenderer,
 } from "three";
 import { createPbrMaterial, pbrSetInfo, pbrTierFor, type PbrSet } from "./pbr/pbrLibrary";
-import { pinPbrSet } from "./lots/lotTextures";
+import { holdDressSets, type DressSets } from "./dressSets";
 import { patchHouseLight } from "./houses/housesPrep";
 import { patchNightWood, setNightWood } from "./timber/nightWood";
 import { litUniform, type VillageTier } from "./villageModelPrep";
@@ -441,6 +441,7 @@ export function ExteriorDress({ root, tier }: { root: Object3D; tier: VillageTie
     if (import.meta.env.DEV && typeof location !== "undefined" && new URLSearchParams(location.search).get("dress") === "off") return;
     let cancelled = false;
     let undo: (() => void) | null = null;
+    let held: DressSets | null = null;
     const textures: Texture[] = [];
     // the entry's reveal waits for the dress to be on (EntryReveal: its warm-up then compiles the dress's programs and uploads its maps).
     // Its files were in before the reveal, but put on after the warm-up (its maps still transcoding) they were made the first time the
@@ -453,10 +454,10 @@ export function ExteriorDress({ root, tier }: { root: Object3D; tier: VillageTie
         const splits = findSplits(root);
         times.push(["findSplits", Math.round((performance.now() - t) * 10) / 10]);
         const ids = [...new Set([...splits.map((s) => SURFACES[s.rule.surface]?.pbr), ...TRIM_SURFACES.map((k) => SURFACES[k]?.pbr)].filter((x): x is string => !!x))];
-        const sets = new Map<string, PbrSet>();
-        // held for good (lots/lotTextures pinPbrSet): a lot's bank letting go of a set it shares never frees it under the dress
-        const loaded = await Promise.all(ids.map((id) => pinPbrSet(id, pbrTierFor(tier), gl as WebGLRenderer).then((s) => [id, s] as const).catch(() => null)));
-        for (const e of loaded) if (e) sets.set(e[0], e[1]);
+        // held while the dress is on (dressSets.ts): a lot's bank letting go of a set it shares never frees it under the dress, and a
+        // graphics switch lets the old tier's maps go
+        held = holdDressSets(ids, pbrTierFor(tier), gl as WebGLRenderer);
+        const sets: ReadonlyMap<string, PbrSet> = await held.loaded;
         const marble: Texture | null = !MARBLE_MOON || typeof document === "undefined" ? null : marbleTexture();
         if (cancelled) {
           marble?.dispose();
@@ -504,6 +505,7 @@ export function ExteriorDress({ root, tier }: { root: Object3D; tier: VillageTie
       cancelled = true;
       release();
       undo?.();
+      held?.letGo();
       for (const t of textures) t.dispose();
       if (import.meta.env.DEV) delete window.__cvDress;
       if (import.meta.env.DEV) delete window.__cvNightWood;

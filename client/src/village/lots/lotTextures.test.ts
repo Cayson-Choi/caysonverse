@@ -1,7 +1,7 @@
 import { Texture, type WebGLRenderer } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as library from "../pbr/pbrLibrary";
-import { LotTextureBank, NEAR_KEEP_MS, pinPbrSet } from "./lotTextures";
+import { LotTextureBank, NEAR_KEEP_MS } from "./lotTextures";
 
 const gl = {
   initTexture: vi.fn(),
@@ -61,22 +61,5 @@ describe("lot texture lifetime", () => {
     release.mockClear();
     room.dispose();
     expect(release).toHaveBeenCalledOnce();
-  });
-});
-
-describe("sets pinned by the exterior dress", () => {
-  it("a lot letting go of a set the dress pinned never frees it (the dress's maps stay on the GPU)", async () => {
-    const pinnedId = "wood_oak";
-    const source = { ...sourceSet(), id: pinnedId, info: library.pbrSetInfo(pinnedId) };
-    const get = vi.spyOn(library, "getPbrSet").mockResolvedValue(source);
-    const release = vi.spyOn(library, "releasePbrSet").mockResolvedValue();
-    expect(await pinPbrSet(pinnedId, "1k", gl)).toBe(source);
-    // pinning again (a second village mount) takes no second hold
-    expect(await pinPbrSet(pinnedId, "1k", gl)).toBe(source);
-    const room = new LotTextureBank(gl, "1k", false);
-    await room.loadNear(pinnedId);
-    room.dispose();
-    expect(release).not.toHaveBeenCalled();
-    expect(get).toHaveBeenCalled();
   });
 });
