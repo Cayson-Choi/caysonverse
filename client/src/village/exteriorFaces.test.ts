@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial } from "three";
-import { CAFE_SHELL_BOX, DRESS_RULES, MEMORIAL_BAYS, MEMORIAL_BLIND, MEMORIAL_SHELL, SURFACES, boxUv, findSplits, geometryWithout, memorialBlindWindows, memorialTrimBoxes, mergeTaken, onShell, outward, selectFaces, takeFaces, trimGeometry, type FaceRule, type TriView } from "./exteriorFaces";
+import { CAFE_SHELL_BOX, DRESS_RULES, MEMORIAL_BAYS, MEMORIAL_BLIND, MEMORIAL_SHELL, SURFACES, boxUv, facesKey, findSplits, geometryWithout, memorialBlindWindows, memorialTrimBoxes, mergeTaken, onShell, outward, selectFaces, takeFaces, trimGeometry, type FaceRule, type TriView } from "./exteriorFaces";
 import { terraceParasol } from "./cafe/terraceParasol";
 import { cullBeyondZ } from "./lots/lotsPrep";
 import { pbrIdsOf } from "./exteriorFacesTestUtil";
@@ -46,6 +46,19 @@ describe("exteriorFaces", () => {
     expect(selectFaces(m, rule({ test: (t) => t.u > 0.5 }))).toEqual([]);
     expect(selectFaces(m, rule({ box: [-1, 0, -1, 30, 10, 5], test: (t) => !!t.color && t.color[0] < 0.6 }))).toEqual([6, 9]);
     expect(selectFaces(m, rule({ test: (t) => t.ny > 0.9 && t.area > 1.9 }))).toEqual([0, 3]);
+  });
+
+  it("facesKey: the same faces under another index match, moved faces do not", () => {
+    const m = quads();
+    const g = m.geometry;
+    const key = facesKey(g, [0, 3]);
+    const re = g.clone();
+    re.setIndex([...g.index!.array].slice(3, 6).concat([...g.index!.array].slice(0, 3), [...g.index!.array].slice(6)));
+    expect(facesKey(re, [0, 3])).toBe(key);
+    expect(facesKey(g, [0])).not.toBe(key);
+    const moved = g.clone();
+    moved.getAttribute("position").setY(0, 9);
+    expect(facesKey(moved, [0, 3])).not.toBe(key);
   });
 
   it("geometryWithout drops exactly the taken triangles and shares the attributes", () => {

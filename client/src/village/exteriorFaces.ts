@@ -56,6 +56,12 @@ export interface FaceRule {
   rebuild?: Rebuild;
   /** Read the faces but leave them in the village (another rule takes them, or they stay as they are). */
   keep?: boolean;
+  /**
+   * The rebuild rule whose mesh covers this one's back (the pavilion's ceiling under its single-sided tiles): built before it, and if it
+   * made no mesh (its set did not load, its rebuild failed) this surface is drawn double-sided (code review 12-04: else the sky showed
+   * through the roof from under it).
+   */
+  backedBy?: string;
 }
 
 export interface SurfaceSpec {
@@ -143,8 +149,8 @@ export const DRESS_RULES: readonly FaceRule[] = Object.freeze([
   // the cafe's parasols: the red and white atlas cells of the baked canopy
   { id: "cafe-parasols", material: "LM_atlas", mesh: /^village_lm_/, box: [36, 2.4, -24, 46, 4.6, -6], test: (t) => near(t.v, 0.363) && (near(t.u, 0.794) || near(t.u, 0.856)), surface: "parasol" },
   // the Korean pavilion's black roof (vertex colour 0.1): the hanok's dark grey tiles; its crown closed and its eave edge given depth
-  // (timber/pavilion.ts `pavilionRoof`: single-sided now, the ceiling below it)
-  { id: "pavilion-roof", material: "LM_roof", box: PAVILION_ROOF_BOX, surface: "giwa", rebuild: (f, c) => pavilionRoof(f, c.tile) },
+  // (timber/pavilion.ts `pavilionRoof`: single-sided now, the ceiling below it; double-sided if the ceiling is not built)
+  { id: "pavilion-roof", material: "LM_roof", box: PAVILION_ROOF_BOX, surface: "giwa", rebuild: (f, c) => pavilionRoof(f, c.tile), backedBy: "pavilion-ceiling" },
   // 목재 실사화 (texture roadmap track 2, 2026-12-04; timber/pavilion.ts): under the roof — 도리, a 뇌록 ceiling, 서까래 and 추녀 — from
   // the same roof faces (kept: the roof rule takes them)
   { id: "pavilion-ceiling", material: "LM_roof", box: PAVILION_ROOF_BOX, surface: "dancheongUnder", rebuild: pavilionCeiling, keep: true },
@@ -196,7 +202,8 @@ export const SURFACES: Readonly<Record<string, SurfaceSpec>> = Object.freeze({
   granite: { pbr: "granite_flamed", uv: { mode: "box" }, tint: [0.3, 0.31, 0.34], normalStrength: 1, roughness: 1, metalness: 0 },
   render: { pbr: "stucco_white", uv: { mode: "keep", unit: 1 }, tint: [1.14, 1.05, 0.9], normalStrength: 1.2, roughness: 1, metalness: 0 },
   parasol: { pbr: null, uv: { mode: "box" }, tint: [0.88, 0.88, 0.88], normalStrength: 1, roughness: 0.9, metalness: 0, doubleSided: true },
-  // single-sided since 2026-12-04: the pavilion has a ceiling under its roof (timber/pavilion.ts), no longer the tiles' backs
+  // single-sided since 2026-12-04: the pavilion has a ceiling under its roof (timber/pavilion.ts), no longer the tiles' backs (the
+  // roof rule's `backedBy`: double-sided again when the ceiling could not be built)
   giwa: { pbr: "roof_giwa", uv: { mode: "keep", unit: 2 }, tint: [4.6, 4.6, 4.8], normalStrength: 1.2, roughness: 1, metalness: 0 },
   oak: { pbr: "wood_oak", uv: { mode: "box" }, tint: [1.05, 0.9, 0.7], normalStrength: 1, roughness: 1, metalness: 0 },
   // the terrace tables' rebuilt round tops: the baked swatch's warm walnut, oiled (a little sheen)
@@ -270,6 +277,26 @@ export function selectFaces(mesh: Mesh, rule: FaceRule): number[] {
     out.push(t);
   }
   return out;
+}
+
+/**
+ * A fingerprint of faces picked in a geometry (their count and the sum of their corners, local, to the mm): the same faces under another
+ * index (a patch rebuilt the mesh's index around them, ExteriorDress `applyDress`) give the same one; faces moved, gone or added do not.
+ */
+export function facesKey(geometry: BufferGeometry, taken: readonly number[]): string {
+  const pos = geometry.getAttribute("position");
+  const idx = geometry.index;
+  let x = 0;
+  let y = 0;
+  let z = 0;
+  for (const t of taken)
+    for (let k = 0; k < 3; k++) {
+      const i = idx ? idx.getX(t + k) : t + k;
+      x += pos.getX(i);
+      y += pos.getY(i);
+      z += pos.getZ(i);
+    }
+  return `${taken.length}:${x.toFixed(3)}:${y.toFixed(3)}:${z.toFixed(3)}`;
 }
 
 /** A mesh's geometry without the triangles at `taken` (an index buffer rebuilt; the attributes are shared). */
