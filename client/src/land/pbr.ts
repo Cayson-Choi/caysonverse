@@ -17,6 +17,17 @@ export interface PbrMaps {
   r: Texture;
 }
 
+/** A flat spot of RoofingTiles013A (no groove in its normal map within 4 texels; uv as the map is loaded, flipped). */
+export const ROOF_FLAT_UV = [0.862, 0.519] as const;
+
+/**
+ * Put the faces `faces` (0..5, in GeoBuilder.box order) of the box a builder made from vertex `v0` on that one flat spot of the tiles: a
+ * roof slab's thin edges and a ridge's sides, where the tiles' grooves, drawn across a few centimetres, glinted as rows of bright dashes.
+ */
+export function flatRoofFaces(b: { uv: number[] }, v0: number, faces: readonly number[]): void {
+  for (const f of faces) for (let k = 0; k < 4; k++) b.uv.splice(2 * (v0 + 4 * f + k), 2, ...ROOF_FLAT_UV);
+}
+
 /** Pick one set's three loaded maps out of the list `useTexture(ALL_PARK_URLS)` returned. */
 export function pickSet(all: Texture[], set: ParkSet): PbrMaps {
   const i = PARK_SETS.indexOf(set) * 3;

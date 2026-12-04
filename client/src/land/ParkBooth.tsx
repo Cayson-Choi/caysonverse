@@ -3,7 +3,7 @@ import { Color, DoubleSide, Euler, Matrix4, MeshStandardMaterial, Quaternion, Ve
 import { GeoBuilder, norm, type V3 } from "./geoBuilder";
 import { addHipRoof, addLathe } from "./parkShapes";
 import { boothBoardTexture, chalkMenuTexture } from "./canvasTextures";
-import { parkMaterial, pickSet } from "./pbr";
+import { flatRoofFaces, parkMaterial, pickSet } from "./pbr";
 import { ashlarMaterial, dressedMaterial, oakMaterial, paintedMaterial, renderMaterial, useParkSurfaces, worldUv } from "./parkSurfaces";
 
 const X: V3 = [1, 0, 0];
@@ -298,8 +298,10 @@ export function buildBooth(s: BoothSpec) {
   const soffit = wallTop - 0.02;
   for (const sz of [-1, 1]) wood.box([x, soffit, z + sz * (hz + over / 2)], X, Y, hx + over, 0.015, over / 2, timber, 1);
   for (const sx of [-1, 1]) wood.box([x + sx * (hx + over / 2), soffit, z], X, Y, over / 2, 0.015, hz, timber, 1);
-  // the ridge: the roof's own tiles along it
+  // the ridge: the roof's own tiles along its top, its sides and ends on the tiles' flat spot (their grooves glinted there in dashes)
+  const ridgeV = roof.vertices;
   roof.box([x, wallTop + rise + 0.05, z], X, Y, rl + 0.28, 0.08, 0.13, [1, 1, 1], 1.7);
+  flatRoofFaces(roof, ridgeV, [0, 1, 4, 5]);
   goods.cylinder([x, wallTop + rise + 0.1, z], [x, wallTop + rise + 0.52, z], 0.03, 0.01, 6, [0.88, 0.7, 0.28]);
   goods.cylinder([x, wallTop + rise + 0.34, z], [x, wallTop + rise + 0.46, z], 0.12, 0.0, 10, [0.88, 0.7, 0.28]);
   // a hanging lantern at each front corner

@@ -5,8 +5,8 @@ import { useFrame } from "@react-three/fiber";
 import { dayNight } from "../village/dayNightDriver";
 import { CanvasTexture, Color, DoubleSide, MeshStandardMaterial, SRGBColorSpace, type Object3D, type Texture } from "three";
 import { PARK_SHOPS, type ParkShop } from "@caysonverse/shared/village/parkArea";
-import { GeoBuilder, type V3 } from "./geoBuilder";
-import { parkMaterial, pickSet } from "./pbr";
+import { GeoBuilder, norm, type V3 } from "./geoBuilder";
+import { flatRoofFaces, parkMaterial, pickSet } from "./pbr";
 import { addShopWindow } from "./parkShopWindows";
 import { shopWindows } from "@caysonverse/shared/village/parkShopWindowLayout";
 import { ashlarMaterial, dressedMaterial, oakMaterial, paintedMaterial, renderMaterial, useParkSurfaces, worldUv, type ParkSurfaceSets } from "./parkSurfaces";
@@ -100,9 +100,6 @@ function post(timber: GeoBuilder, c: V3, F: V3, lat: V3, d: number, w: number, h
   timber.box(c, F, lat, d, w, h, color, OAK_M);
 }
 
-/** A flat spot of RoofingTiles013A (no groove in its normal map within 4 texels; uv, the map flipped as loaded). */
-const ROOF_FLAT_UV = [0.862, 0.519] as const;
-
 /** The iron sign brackets, lantern frames and door grips: the dark iron and brass of the row. */
 const IRON: V3 = [0.05, 0.05, 0.055];
 const BRASS: V3 = [0.72, 0.5, 0.21];
@@ -184,6 +181,70 @@ function addPlainFace(p: ShopParts, s: ParkShop, F: V3, dist: number, latHalf: n
   }
 }
 
+/**
+ * The striped canvas awning over a shop's door, made like the booths': each stripe sags a little between the wall and the front rail,
+ * rounded lobes hang from the rail, an iron rod carries the front and two stays tie it back to the wall above (it was eight stiff 4 cm
+ * slabs, and a row of boxes for the valance).
+ */
+function addShopAwning(p: ShopParts, s: ParkShop, half: number, dz: number): void {
+  const colors: [V3, V3] = [[0.78, 0.2, 0.2], [0.94, 0.9, 0.82]];
+  const bands = 8;
+  const width = 2.4;
+  const projection = 1.45;
+  const wallY = 3.38;
+  const railY = 2.95;
+  const drop = wallY - railY;
+  const sag = 0.06;
+  const b = p.cloth;
+  // local frame: l along the wall (from the door's centre), y up, o out of the plaster
+  const at = (l: number, y: number, o: number): V3 => [s.x + s.faces * (half + o), y, s.z + dz + l];
+  const dir = (l: number, y: number, o: number): V3 => norm([s.faces * o, y, l]);
+  // each triangle wound to face its corners' normal (the row's two sides of the street mirror each other)
+  const tri = (i: number, j: number, k: number) => {
+    const e1 = [0, 1, 2].map((c) => b.pos[3 * j + c]! - b.pos[3 * i + c]!);
+    const e2 = [0, 1, 2].map((c) => b.pos[3 * k + c]! - b.pos[3 * i + c]!);
+    const n = [e1[1]! * e2[2]! - e1[2]! * e2[1]!, e1[2]! * e2[0]! - e1[0]! * e2[2]!, e1[0]! * e2[1]! - e1[1]! * e2[0]!];
+    if (n[0]! * b.nor[3 * i]! + n[1]! * b.nor[3 * i + 1]! + n[2]! * b.nor[3 * i + 2]! >= 0) b.idx.push(i, j, k);
+    else b.idx.push(i, k, j);
+  };
+  for (let band = 0; band < bands; band++) {
+    const color = colors[band % 2]!;
+    const l0 = -width / 2 + (width * band) / bands;
+    const l1 = l0 + width / bands;
+    for (let row = 0; row <= 4; row++) {
+      const t = row / 4;
+      const y = railY + drop * (1 - t) - sag * Math.sin(Math.PI * t);
+      const n = dir(0, projection, drop + sag * Math.PI * Math.cos(Math.PI * t));
+      const a = b.rawVertex(at(l0, y, t * projection), n, 0, t, color);
+      b.rawVertex(at(l1, y, t * projection), n, 1, t, color);
+      if (row > 0) {
+        tri(a - 2, a, a - 1);
+        tri(a - 1, a, a + 1);
+      }
+    }
+    for (let k = 0; k <= 6; k++) {
+      const u = k / 6;
+      const lobe = Math.sin(Math.PI * u);
+      const l = l0 + u * (l1 - l0);
+      const n = dir(0, 0, 1);
+      const a = b.rawVertex(at(l, railY, projection), n, u, 1, color);
+      b.rawVertex(at(l, railY - 0.07 - 0.11 * lobe, projection + 0.014 * lobe), n, u, 0, color);
+      if (k > 0) {
+        tri(a - 2, a - 1, a);
+        tri(a, a - 1, a + 1);
+      }
+    }
+  }
+  const rodY = railY - 0.025;
+  const rodO = projection - 0.024;
+  p.fittings.cylinder(at(-width / 2, rodY, rodO), at(width / 2, rodY, rodO), 0.024, 0.024, 8, IRON, true);
+  for (const side of [-1, 1]) {
+    const l = side * (width / 2 - 0.045);
+    p.fittings.box(at(l, 3.72, 0.012), [s.faces, 0, 0], Y, 0.012, 0.07, 0.035, IRON);
+    p.fittings.cylinder(at(l, 3.72, 0.024), at(l, rodY + 0.02, rodO), 0.012, 0.012, 6, IRON);
+  }
+}
+
 /** A timber door seated between its jambs, its boards upright. The leaf and its grip clear the opening's dark lining. */
 function addDoorLeaf(p: ShopParts, face: V3, at: (d: number, y: number, l: number) => V3, bottom: number, top: number): void {
   const lat: V3 = [-face[2], 0, face[0]];
@@ -244,14 +305,7 @@ function addShop(p: ShopParts, glass: GeoBuilder, s: ParkShop, shut: V3, index: 
   p.dressed.box(c(half + 0.33, 0.10, dz), F, Y, 0.38, 0.10, 0.95, [0.78, 0.76, 0.72]);
   addLantern(p, F, (d, y, l) => c(half + d, y, dz + l), 2.4, 1.1);
   for (const opening of shopWindows(s)) addShopWindow(opening, s.id, p.painted, p.goods, glass, shut, p.oak);
-  // a striped fabric awning over the door: a sloped slab per stripe, a scalloped valance
-  for (let i = 0; i < 8; i++) {
-    const col: V3 = i % 2 === 0 ? [0.78, 0.2, 0.2] : [0.94, 0.9, 0.82];
-    const dir: V3 = [s.faces * 0.9553, -0.2955, 0];
-    const nrm: V3 = [s.faces * 0.2955, 0.9553, 0];
-    p.cloth.box(c(half + 0.75, 3.15, dz - 1.05 + i * 0.3), dir, nrm, 0.78, 0.02, 0.15, col);
-    p.cloth.box(c(half + 1.44, 2.88, dz - 1.05 + i * 0.3), F, Y, 0.02, 0.1 + (i % 2) * 0.03, 0.15, col);
-  }
+  addShopAwning(p, s, half, dz);
   // the pitched roof: a tiled course over timber boarding (its soffit and fascia; the tile slab's underside showed the tiles' grooves
   // there, glinting in the low sun), a ridge cap, a chimney stack with a cap and a pot
   const rh = s.roofH;
@@ -269,13 +323,16 @@ function addShop(p: ShopParts, glass: GeoBuilder, s: ParkShop, shut: V3, index: 
     // its underside (the box's fourth face) lies on the boarding: dropped. Its thin edges wear one flat spot of the tiles (their
     // grooves, drawn across a 9 cm strip, glinted as a row of bright dashes along the eave)
     p.roof.idx.splice(i0 + 18, 6);
-    for (const f of [0, 1, 4, 5]) for (let k = 0; k < 4; k++) p.roof.uv.splice(2 * (v0 + 4 * f + k), 2, ...ROOF_FLAT_UV);
+    flatRoofFaces(p.roof, v0, [0, 1, 4, 5]);
     p.oak.box(at(-0.045), dir, nrm, L, 0.065, s.w / 2 + 0.55, beam, OAK_M);
   }
   // the ridge: the tiles' own texture at their size along it (it was the whole texture stretched over the 15 m ridge)
   const ridge0 = p.roof.idx.length;
+  const ridgeV = p.roof.vertices;
   p.roof.box([s.x, wallH + rh + 0.14, s.z], F, Y, 0.38, 0.11, s.w / 2 + 0.6, [1, 1, 1], 2.4);
+  // (its underside sits in the slabs: dropped; its sides and ends on the tiles' flat spot, like the slabs' edges)
   p.roof.idx.splice(ridge0 + 18, 6);
+  flatRoofFaces(p.roof, ridgeV, [0, 1, 4, 5]);
   const chim: V3 = [s.x - s.faces * (half * 0.4), wallH + rh + 0.5, s.z + s.w / 3];
   p.ashlar.box(chim, X, Y, 0.5, 1.15, 0.5, [0.96, 0.93, 0.88]);
   worldUv(p.ashlar, a0);

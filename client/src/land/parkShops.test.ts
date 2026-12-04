@@ -2,6 +2,7 @@ import { PARK_SHOPS } from "@caysonverse/shared/village/parkArea";
 import type { BufferGeometry } from "three";
 import { describe, expect, it } from "vitest";
 import { buildShops } from "./ParkShops";
+import { ROOF_FLAT_UV } from "./pbr";
 
 const built = buildShops();
 const WALL_H = 4.4;
@@ -37,6 +38,23 @@ describe("park shop roofs", () => {
     const n = built.roof.getAttribute("normal");
     // (an underside faces down at -cos(pitch), -0.78 or lower; the tiles' eave edges face out and down at -sin(pitch), -0.62 or higher)
     for (const t of triangles(built.roof)) for (const i of t) expect(n.getY(i)).toBeGreaterThan(-0.7);
+  });
+});
+
+describe("park shop roof edges", () => {
+  it("draws the tile slabs' edges and the ridge's sides on one flat spot of the tiles (their grooves glinted there in dashes)", () => {
+    const n = built.roof.getAttribute("normal");
+    const uv = built.roof.getAttribute("uv");
+    let edges = 0;
+    for (const t of triangles(built.roof))
+      for (const i of t) {
+        // the tops face up at cos(pitch) (0.76 or more) or straight up; edges, sides and ends are steeper
+        if (Math.abs(n.getY(i)) >= 0.7) continue;
+        expect(uv.getX(i)).toBeCloseTo(ROOF_FLAT_UV[0], 5);
+        expect(uv.getY(i)).toBeCloseTo(ROOF_FLAT_UV[1], 5);
+        edges++;
+      }
+    expect(edges).toBeGreaterThan(6 * 3 * 4 * 4 - 1);
   });
 });
 
