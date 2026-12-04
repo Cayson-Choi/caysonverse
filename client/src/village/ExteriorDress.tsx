@@ -322,9 +322,11 @@ export async function applyDress(root: Object3D, splits: FaceSplit[], sets: Read
   // what was made, a rule whose faces changed (moved, gone, more) is made again (and a roof with it when its ceiling is)
   const redo = new Set<string>();
   const redoPlain = new Set<FaceSplit>();
+  let picked = 0;
   for (const s of splits) {
     const c = cur.get(s)!;
     if (s.mesh.geometry === c.geometry) continue;
+    picked++;
     const taken = selectFaces(s.mesh, s.rule);
     const same = facesKey(c.geometry, c.taken) === facesKey(s.mesh.geometry, taken);
     cur.set(s, { geometry: s.mesh.geometry, taken });
@@ -371,7 +373,8 @@ export async function applyDress(root: Object3D, splits: FaceSplit[], sets: Read
     swapped.push({ mesh, from, to });
     geometries.push(to);
   }
-  steps.times?.push([redo.size || redoPlain.size ? `in (made again: ${[...redo, ...[...redoPlain].map((s) => s.rule.id)].join(", ")})` : "in", Math.round((performance.now() - t0) * 10) / 10]);
+  const again = [...redo, ...[...redoPlain].map((s) => s.rule.id)];
+  steps.times?.push([`in${picked ? ` (${picked} swapped: picked again${again.length ? `, made again: ${again.join(", ")}` : ""})` : ""}`, Math.round((performance.now() - t0) * 10) / 10]);
   return {
     added,
     undo() {
