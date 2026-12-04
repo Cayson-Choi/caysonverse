@@ -4,6 +4,21 @@ import { BufferGeometry, Float32BufferAttribute } from "three";
 export type V3 = [number, number, number];
 
 export class GeoBuilder {
+  /**
+   * Timber: every box face's u runs along the face's longer side (the grain along a post, a rail, a board), whatever the box's axes. The
+   * default keeps each face's own axes (u along the box's third axis on the x faces, along x elsewhere).
+   */
+  readonly grainLong: boolean;
+  /**
+   * Planed timber (with `grainLong`): every metre-mapped box becomes a prism along its longest side with its four long arrises chamfered
+   * by up to this much (m; at most a quarter of the member's smaller half size), so the edges catch the light as a joiner's do. 0: plain
+   * boxes.
+   */
+  readonly bevel: number;
+  constructor(opts: { grainLong?: boolean; bevel?: number } = {}) {
+    this.grainLong = opts.grainLong ?? false;
+    this.bevel = opts.bevel ?? 0;
+  }
   readonly pos: number[] = [];
   readonly nor: number[] = [];
   readonly uv: number[] = [];
@@ -95,10 +110,25 @@ export class GeoBuilder {
 
   /**
    * A box centred at `c` with half sizes (hx, hy, hz) along the unit axes ax / ay (az = ax x ay). uvScale: metres per texture repeat
-   * (0 = the whole face 0..1).
+   * (0 = the whole face 0..1). A `grainLong` builder turns each face's u along its longer side.
    */
   box(c: V3, ax: V3, ay: V3, hx: number, hy: number, hz: number, color: V3, uvScale = 0): void {
     const az = cross(ax, ay);
+    if (this.bevel > 0 && this.grainLong && uvScale > 0) {
+      // the longest side is the member's length; the chamfers on the four arrises along it
+      const axes: [V3, number][] = [
+        [ax, hx],
+        [ay, hy],
+        [az, hz],
+      ];
+      axes.sort((p, q) => q[1] - p[1]);
+      const [[L, l], [A, a], [B, b]] = axes as [[V3, number], [V3, number], [V3, number]];
+      const e = Math.min(this.bevel, 0.25 * Math.min(a, b));
+      if (e >= 0.004) {
+        this.chamferedPrism(c, L, l, A, a, B, b, e, color, uvScale);
+        return;
+      }
+    }
     const faces: [V3, V3, V3, number, number][] = [
       // normal, u axis, v axis, half u, half v
       [ax, az, ay, hz, hy],
@@ -109,7 +139,9 @@ export class GeoBuilder {
       [neg(az), ax, ay, hx, hy],
     ];
     const half = [hx, hx, hy, hy, hz, hz];
-    faces.forEach(([n, u, v, hu, hv], f) => {
+    faces.forEach(([n, u0, v0, hu0, hv0], f) => {
+      const swap = this.grainLong && hv0 > hu0;
+      const [u, v, hu, hv] = swap ? [v0, u0, hv0, hu0] : [u0, v0, hu0, hv0];
       const o: V3 = [c[0] + n[0] * half[f]!, c[1] + n[1] * half[f]!, c[2] + n[2] * half[f]!];
       const base = this.vertices;
       for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
@@ -122,6 +154,68 @@ export class GeoBuilder {
       if (out[0] * n[0] + out[1] * n[1] + out[2] * n[2] > 0) this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       else this.idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
     });
+  }
+
+  /**
+   * A member `2l` long along L with a `2a` x `2b` section (axes A, B), its four long arrises chamfered by `e`: eight flat sides (u along
+   * the length, v round the section, both in metres / uvScale) and two octagonal end caps (planar uvs). Flat normals per face.
+   */
+  private chamferedPrism(c: V3, L: V3, l: number, A: V3, a: number, B: V3, b: number, e: number, color: V3, uvScale: number): void {
+    const s2 = Math.SQRT1_2;
+    // the section's corners, anticlockwise from the +A side's lower end, and the sides' outward normals (A, B components)
+    const sec: [number, number][] = [
+      [a, -(b - e)],
+      [a, b - e],
+      [a - e, b],
+      [-(a - e), b],
+      [-a, b - e],
+      [-a, -(b - e)],
+      [-(a - e), -b],
+      [a - e, -b],
+    ];
+    const nrm: [number, number][] = [
+      [1, 0],
+      [s2, s2],
+      [0, 1],
+      [-s2, s2],
+      [-1, 0],
+      [-s2, -s2],
+      [0, -1],
+      [s2, -s2],
+    ];
+    const at = (pa: number, pb: number, pl: number): V3 => [
+      c[0] + A[0] * pa + B[0] * pb + L[0] * pl,
+      c[1] + A[1] * pa + B[1] * pb + L[1] * pl,
+      c[2] + A[2] * pa + B[2] * pb + L[2] * pl,
+    ];
+    const dir = (na: number, nb: number, nl: number): V3 => [A[0] * na + B[0] * nb + L[0] * nl, A[1] * na + B[1] * nb + L[1] * nl, A[2] * na + B[2] * nb + L[2] * nl];
+    // a triangle wound to face `n`
+    const tri = (i: number, j: number, k: number, n: V3) => {
+      const p = (q: number): V3 => [this.pos[3 * q]!, this.pos[3 * q + 1]!, this.pos[3 * q + 2]!];
+      const [pi, pj, pk] = [p(i), p(j), p(k)];
+      const g = cross([pj[0] - pi[0], pj[1] - pi[1], pj[2] - pi[2]], [pk[0] - pi[0], pk[1] - pi[1], pk[2] - pi[2]]);
+      if (g[0] * n[0] + g[1] * n[1] + g[2] * n[2] >= 0) this.idx.push(i, j, k);
+      else this.idx.push(i, k, j);
+    };
+    for (let k = 0; k < 8; k++) {
+      const [pa, pb] = sec[k]!;
+      const [qa, qb] = sec[(k + 1) % 8]!;
+      const n = dir(nrm[k]![0], nrm[k]![1], 0);
+      const w = Math.hypot(qa - pa, qb - pb) / 2;
+      const base = this.vertices;
+      for (const [sl, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+        const [ca, cb] = sv < 0 ? [pa, pb] : [qa, qb];
+        this.vert(at(ca, cb, sl * l), n, (sl * l) / uvScale + 0.5, (sv * w) / uvScale + 0.5, color);
+      }
+      tri(base, base + 1, base + 2, n);
+      tri(base, base + 2, base + 3, n);
+    }
+    for (const sl of [-1, 1]) {
+      const n = dir(0, 0, sl);
+      const base = this.vertices;
+      for (const [pa, pb] of sec) this.vert(at(pa, pb, sl * l), n, pa / uvScale + 0.5, pb / uvScale + 0.5, color);
+      for (let k = 1; k < 7; k++) tri(base, base + k, base + k + 1, n);
+    }
   }
 
   /**

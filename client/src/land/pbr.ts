@@ -3,10 +3,11 @@ import { CanvasTexture, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Te
 import { isTouchDevice } from "../device";
 
 /**
- * The CC0 ambientCG sets (client/public/textures/park, LICENSE.md): colour, OpenGL normal and roughness maps, 1K. (The lawn is the
- * village's since 2026-12-04, parkLawn.ts: Grass001 and LeafyGrass are no longer loaded.)
+ * The CC0 ambientCG sets (client/public/textures/park, LICENSE.md): colour, OpenGL normal and roughness maps, 1K. (2026-12-04: the lawn is
+ * the village's, parkLawn.ts, so Grass001 and LeafyGrass are no longer loaded; RoofingTiles013A left the list too: the shops and booths,
+ * its only users, wear the PBR library's clay tiles and slates.)
  */
-export const PARK_SETS = ["PavingStones070", "Gravel023", "PaintedMetal013", "RoofingTiles013A", "Concrete034", "Plaster003", "PaintedPlaster017", "WoodFloor051"] as const;
+export const PARK_SETS = ["PavingStones070", "Gravel023", "PaintedMetal013", "Concrete034", "Plaster003", "PaintedPlaster017", "WoodFloor051"] as const;
 export type ParkSet = (typeof PARK_SETS)[number];
 
 export const parkTextureUrls = (set: ParkSet): [string, string, string] => [versionedUrl(`/textures/park/${set}_c.webp`), versionedUrl(`/textures/park/${set}_n.webp`), versionedUrl(`/textures/park/${set}_r.webp`)];

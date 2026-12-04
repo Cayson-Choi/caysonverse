@@ -1,6 +1,6 @@
 import { versionedUrl } from "../village/modelUrl";
 import { useGLTF } from "@react-three/drei";
-import { FileLoader, TextureLoader } from "three";
+import { FileLoader, TextureLoader, type WebGLRenderer } from "three";
 import { useLoader } from "@react-three/fiber";
 import { MOUNTAINS_GRID_URL, MOUNTAINS_TEXTURE_URL } from "../village/mountains";
 import { CAROUSEL_CARRIAGE_URL, CAROUSEL_HORSE_LOD_URL, CAROUSEL_HORSE_URL, CAROUSEL_STATIC_URL } from "./CarouselWorld";
@@ -9,6 +9,8 @@ import { parkGateDoor } from "@caysonverse/shared/village/parkArea";
 import { isTouchDevice } from "../device";
 import { ALL_PARK_URLS } from "./pbr";
 import { rideBuildsStarted, startRideBuilds, useRideBuilds } from "./rideBuild";
+import { parkSurfacesOutOfRange, parkSurfaceTier, warmParkSurfaceSets } from "./parkSurfaces";
+import type { VillageTier } from "../village/villageModelPrep";
 import { WHEEL_FRAME_URL, WHEEL_GONDOLA_URL, WHEEL_ROTOR_URL } from "./WheelWorld";
 
 /**
@@ -68,10 +70,19 @@ export function useParkAssets(touch: boolean): void {
 /** How near the gate (m) a player must come before the park's files start loading. */
 export const PRELOAD_RANGE_M = 160;
 
-/** Called every frame in the village: starts the park's downloads (once per page) when the player is within PRELOAD_RANGE_M of the gate. */
-export function maybePreloadPark(x: number, z: number): void {
-  if ((started && rideBuildsStarted()) || !Number.isFinite(x) || !Number.isFinite(z)) return;
-  const g = parkGateDoor().pad;
-  if (Math.hypot(x - g.x, z - g.z) > PRELOAD_RANGE_M) return;
-  preloadPark(isTouchDevice);
+let gatePad: { x: number; z: number } | null = null;
+/**
+ * Called every frame in the village: starts the park's downloads (once per page) when the player is within PRELOAD_RANGE_M of the gate,
+ * and warms the buildings' library sets at the park's tier for `quality` into the cache (parkSurfaces.ts: in before the reveal without
+ * lengthening the park's loading screen; no holds; once an approach — again only after the player has been out of range).
+ */
+export function maybePreloadPark(x: number, z: number, gl?: WebGLRenderer, quality?: VillageTier): void {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+  const g = (gatePad ??= parkGateDoor().pad);
+  if (Math.hypot(x - g.x, z - g.z) > PRELOAD_RANGE_M) {
+    parkSurfacesOutOfRange();
+    return;
+  }
+  if (!started || !rideBuildsStarted()) preloadPark(isTouchDevice);
+  if (gl && quality) warmParkSurfaceSets(parkSurfaceTier(quality), gl);
 }

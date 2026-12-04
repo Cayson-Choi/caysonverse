@@ -216,6 +216,50 @@ export function addHipRoof(b: GeoBuilder, cx: number, y0: number, cz: number, hx
 }
 
 /**
+ * A half-round capping tile run (a ridge or a hip) from `p0` to `p1`: a half cylinder of radius `r` over the line, its crown towards
+ * `up` (made square to the line), with half-disc ends. UVs in metres: u along the run, v round the roll, so a tile texture shows its
+ * courses across it (round 2: the ridges were square boxes; the hips had none).
+ */
+export function addRoll(b: GeoBuilder, p0: V3, p1: V3, up: V3, r: number, color: V3, sides = 10): void {
+  const d: V3 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+  const len = Math.hypot(d[0], d[1], d[2]) || 1;
+  const t: V3 = [d[0] / len, d[1] / len, d[2] / len];
+  const k = up[0] * t[0] + up[1] * t[1] + up[2] * t[2];
+  const u0: V3 = [up[0] - k * t[0], up[1] - k * t[1], up[2] - k * t[2]];
+  const ul = Math.hypot(u0[0], u0[1], u0[2]) || 1;
+  const u: V3 = [u0[0] / ul, u0[1] / ul, u0[2] / ul];
+  // s = u x t: the ring runs from s over the crown u to -s, and s x u = t
+  const s: V3 = [u[1] * t[2] - u[2] * t[1], u[2] * t[0] - u[0] * t[2], u[0] * t[1] - u[1] * t[0]];
+  const ring = (i: number): V3 => {
+    const th = (i / sides) * Math.PI;
+    return [s[0] * Math.cos(th) + u[0] * Math.sin(th), s[1] * Math.cos(th) + u[1] * Math.sin(th), s[2] * Math.cos(th) + u[2] * Math.sin(th)];
+  };
+  const base = b.vertices;
+  for (let e = 0; e < 2; e++) {
+    const p = e === 0 ? p0 : p1;
+    for (let i = 0; i <= sides; i++) {
+      const n = ring(i);
+      b.rawVertex([p[0] + n[0] * r, p[1] + n[1] * r, p[2] + n[2] * r], n, e * len, (i / sides) * Math.PI * r, color);
+    }
+  }
+  const w = sides + 1;
+  // wound so the outside faces out
+  for (let i = 0; i < sides; i++) b.idx.push(base + i, base + i + 1, base + w + i, base + i + 1, base + w + i + 1, base + w + i);
+  for (let e = 0; e < 2; e++) {
+    const p = e === 0 ? p0 : p1;
+    const n: V3 = e === 0 ? [-t[0], -t[1], -t[2]] : t;
+    const c0 = b.rawVertex(p, n, 0, 0, color);
+    const rim = b.vertices;
+    for (let i = 0; i <= sides; i++) {
+      const q = ring(i);
+      const th = (i / sides) * Math.PI;
+      b.rawVertex([p[0] + q[0] * r, p[1] + q[1] * r, p[2] + q[2] * r], n, Math.cos(th) * r, Math.sin(th) * r, color);
+    }
+    for (let i = 0; i < sides; i++) b.idx.push(...(e === 0 ? [c0, rim + i + 1, rim + i] : [c0, rim + i, rim + i + 1]));
+  }
+}
+
+/**
  * A copy of `geometry` with UVs in metres / `tile` projected from each vertex's dominant normal axis (top faces from above, the long
  * sides from the side). For a GLB that ships no UVs; needs split (flat-shaded) faces to keep each face on one plane.
  */

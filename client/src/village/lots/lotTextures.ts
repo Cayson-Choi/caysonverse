@@ -94,7 +94,7 @@ interface Entry {
   lastWanted: number;
 }
 
-/** Who holds a library set (the exteriors' bank, a room's): it is let go of only when nobody does. */
+/** Who holds a library set (the exteriors' bank, a room's, 케이슨랜드's visit): it is let go of only when nobody does. */
 const holders = new Map<string, number>();
 function acquireSet(id: string, tier: PbrTier, gl: WebGLRenderer) {
   const set = getPbrSet(id, tier, gl);
@@ -102,14 +102,23 @@ function acquireSet(id: string, tier: PbrTier, gl: WebGLRenderer) {
   holders.set(key, (holders.get(key) ?? 0) + 1);
   return set;
 }
-function releaseSet(id: string, tier: PbrTier): void {
+/** `free` false: the last holder going leaves the set loaded (it was there for others who do not hold it before it was held). */
+function releaseSet(id: string, tier: PbrTier, free = true): void {
   const key = `${id}@${tier}`;
   const n = (holders.get(key) ?? 1) - 1;
   if (n > 0) holders.set(key, n);
   else {
     holders.delete(key);
-    void releasePbrSet(id, tier);
+    if (free) void releasePbrSet(id, tier);
   }
+}
+/** Hold a library set from outside the banks (the park's visit): the banks then never free it under its user. */
+export const holdPbrSet = acquireSet;
+/** Let go of a holdPbrSet; the last holder's going frees the set unless `free` is false. */
+export const letGoPbrSet = releaseSet;
+/** How many hold a set now. */
+export function pbrSetHolders(id: string, tier: PbrTier): number {
+  return holders.get(`${id}@${tier}`) ?? 0;
 }
 
 /** How long (ms) a set's full maps stay after no detailed lot wants them (a walk past a corner does not reload them). */

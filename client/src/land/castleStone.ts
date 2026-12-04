@@ -14,7 +14,7 @@
  * (fwidth), so it stays crisp up close and averages out cleanly far away. The joints follow the uv in metres the kit writes (u along a
  * face, v down it), so the blocks curve round the round towers with the shaft.
  */
-import type { MeshStandardMaterial } from "three";
+import { ShaderChunk, type MeshStandardMaterial } from "three";
 
 /** The scan's vertical joints per course (fractions of a tile), measured on sandstone_blocks_08_diff_1k (columns of 1024). */
 export const ASHLAR_JOINTS: readonly (readonly number[])[] = Object.freeze([
@@ -30,10 +30,12 @@ export const ASHLAR_COURSES = 5;
 const f = (x: number) => x.toFixed(5);
 const jointVec = (c: readonly number[]) => `vec4(${[0, 1, 2, 3].map((i) => f(c[i] ?? 2)).join(", ")})`;
 
+// cwSeed is FLAT: one value per wall module / tower. Interpolated, its float noise (a few ulps, varying across the screen) went through
+// the block hash amplified, so a block's tone flickered in thin vertical stripes (the shops' plinths from a few metres; worse on phones).
 const VERT_HEAD = /* glsl */ `
 varying vec2 cwUv;
 varying float cwLocalY;
-varying float cwSeed;
+flat varying float cwSeed;
 varying vec3 cwWorld;
 `;
 const VERT_BODY = /* glsl */ `
@@ -53,7 +55,7 @@ function fragHead(tile: number): string {
   return /* glsl */ `
 varying vec2 cwUv;
 varying float cwLocalY;
-varying float cwSeed;
+flat varying float cwSeed;
 varying vec3 cwWorld;
 float cwHash( vec4 p ) {
   p = fract( p * vec4( 0.1031, 0.1030, 0.0973, 0.1099 ) );
@@ -111,8 +113,10 @@ float cwMacro = cwNoise( vec2( cwWorld.x + cwWorld.z, cwWorld.y * 1.6 ) / 15.0 )
 vec3 cwStone = diffuseColor.rgb * cwTone * vec3( 1.0 + cwWarm, 1.0, 1.0 - cwWarm * 1.2 ) * ( 0.9 + 0.2 * cwMacro );
 vec3 cwLime = vec3( dot( diffuseColor.rgb, vec3( 0.333 ) ) ) * vec3( 1.06, 1.03, 0.96 ) * 0.92;
 diffuseColor.rgb = mix( cwStone * ( 1.0 - 0.3 * cwGroove ), cwLime * 0.8, cwMortar );
+#ifdef CW_GROUND
 // the footing course a shade darker, and the ground's occlusion at the wall's foot
 diffuseColor.rgb *= ( cwLocalY < 0.9 ? 0.86 : 1.0 ) * mix( 0.62, 1.0, smoothstep( -0.1, 1.4, cwLocalY ) );
+#endif
 // bevelled arrises: the normal leans toward the nearest joint over the last 3 cm (faded once a pixel is wider than the bevel)
 float cwBev = 0.03;
 float cwFade = clamp( cwBev / ( 3.0 * cwPx ), 0.0, 1.0 );
@@ -122,8 +126,18 @@ vec2 cwTilt = vec2(
 ) * 0.85 * cwFade * ( 1.0 - cwMortar );
 `;
 
-/** Patch a MeshStandardMaterial (the PBR library's stone_ashlar, metre uvs) into the castle's cut stone. */
-export function patchCastleStone(m: MeshStandardMaterial, tileMeters = 3): void {
+/** three's normal_fragment_maps with the block bevel added to the tangent-space normal, after the map's own normalScale. */
+export const NORMAL_MAPS_BEVELLED = ShaderChunk.normal_fragment_maps.replace(
+  "mapN.xy *= normalScale;",
+  "mapN.xy *= normalScale;\n\tmapN.xy += cwTilt;",
+);
+
+/**
+ * Patch a MeshStandardMaterial (the PBR library's stone_ashlar, metre uvs) into the castle's cut stone. `ground` false leaves out the
+ * wall's darker footing course and its ground occlusion (a shop's low plinth is all footing: the wall's 1.4 m fade would darken all of it).
+ */
+export function patchCastleStone(m: MeshStandardMaterial, tileMeters = 3, { ground = true }: { ground?: boolean } = {}): void {
+  if (ground) m.defines = { ...m.defines, CW_GROUND: "" };
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\n${VERT_HEAD}`)
@@ -132,7 +146,9 @@ export function patchCastleStone(m: MeshStandardMaterial, tileMeters = 3): void 
       .replace("#include <common>", `#include <common>\n${fragHead(tileMeters)}`)
       .replace("#include <map_fragment>", `#include <map_fragment>\n${FRAG_COLOUR}`)
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 0.97, cwMortar );")
-      .replace("mapN.xy *= normalScale;", "mapN.xy *= normalScale;\n\tmapN.xy += cwTilt;");
+      // the bevel goes into the tangent-space normal. The line it follows lives INSIDE normal_fragment_maps, which is still an #include
+      // when this runs, so the chunk is expanded here (a replace on the bare line found nothing: until 2026-12-04 no wall had a bevel)
+      .replace("#include <normal_fragment_maps>", NORMAL_MAPS_BEVELLED);
   };
-  m.customProgramCacheKey = () => `castle-stone-${tileMeters}`;
+  m.customProgramCacheKey = () => `castle-stone-${tileMeters}${ground ? "" : "-nog"}`;
 }

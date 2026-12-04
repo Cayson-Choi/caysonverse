@@ -23,7 +23,8 @@ import {
   type WebGLRenderer,
 } from "three";
 import type { WallPlan } from "@caysonverse/shared/village/parkWall";
-import { createPbrMaterial, getPbrSet, pbrTierFor, type PbrSet } from "../village/pbr/pbrLibrary";
+import { createPbrMaterial, disposePbrClones, pbrTierFor, type PbrSet } from "../village/pbr/pbrLibrary";
+import { keepPbrSet, unkeepPbrSet } from "./parkSurfaces";
 import { dayNight } from "../village/dayNightDriver";
 import { compileSafely } from "../game/compileSafely";
 import { BulbHalos } from "./nightGlow";
@@ -172,6 +173,9 @@ function make(plan: WallPlan, heightAt: (x: number, z: number) => number, tier: 
     stats: { drawCalls: 8 + (inst.ends.length ? 1 : 0) + (inst.banners.length ? 2 : 0), triangles: Math.round(triangles), modules: inst.modules.length, towers: inst.towers.length, lanterns: inst.lanterns.length },
     dispose() {
       for (const g of Object.values(geos)) g.dispose();
+      // the stone's and roof's repeat clones too: alive, each keeps its set's upload on the GPU after the set is let go of
+      disposePbrClones(stone);
+      disposePbrClones(roof);
       for (const m of [stone, roof, gold, banner, wallBanner, iron, glass]) m.dispose();
       bannerTex.dispose();
       for (const p of parts) p.dispose();
@@ -224,7 +228,9 @@ export function CastleWall({
     let dead = false;
     let b: Built | null = null;
     const ptier = pbrTierFor(tier === "high" ? "high" : "low");
-    void Promise.all([getPbrSet("stone_ashlar", ptier, gl as WebGLRenderer), getPbrSet("roof_slate", ptier, gl as WebGLRenderer)])
+    // Kept, not just loaded: a park visit's or a lot bank's let-go never frees them under the wall (whose clones read them), and the
+    // wall's own going leaves them loaded (the village's exterior dress uses the ashlar without holding it until fix/tex-wood).
+    void Promise.all([keepPbrSet("stone_ashlar", ptier, gl as WebGLRenderer), keepPbrSet("roof_slate", ptier, gl as WebGLRenderer)])
       .then(([stoneSet, roofSet]) => {
         if (dead) return;
         b = make(plan, heightAt, tier, look, lampsOn, stoneSet, roofSet, shadows);
@@ -236,6 +242,8 @@ export function CastleWall({
     return () => {
       dead = true;
       b?.dispose();
+      unkeepPbrSet("stone_ashlar", ptier);
+      unkeepPbrSet("roof_slate", ptier);
       setBuilt(null);
       setReady(false);
     };
