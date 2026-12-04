@@ -19,8 +19,24 @@ export interface DressSets {
   letGo: () => void;
 }
 
+/**
+ * The dress's own holds of a set (on, or come off and not let go yet), per `id@tier`, with the `free` the first of them decided. A
+ * hold while another dress hold is out (a remount at the same tier within DRESS_KEEP_MS: mid and low are both 1K, a reconnect's new
+ * village, React's dev double effect) takes that `free` instead of deciding again: deciding again counted the dress's own pending
+ * hold as a holder, so a set others keep loaded without holding it (the creek's gravel) turned into one to free (code review 12-04).
+ */
+const dressHolds = new Map<string, { free: boolean; holds: number }>();
+
+function takeHold(id: string, tier: PbrTier): { free: boolean; holds: number } {
+  const key = `${id}@${tier}`;
+  let h = dressHolds.get(key);
+  if (!h) dressHolds.set(key, (h = { free: !pbrSetCached(id, tier) || pbrSetHolders(id, tier) > 0, holds: 0 }));
+  h.holds++;
+  return h;
+}
+
 export function holdDressSets(ids: readonly string[], tier: PbrTier, gl: WebGLRenderer): DressSets {
-  const holds = [...new Set(ids)].map((id) => ({ id, free: !pbrSetCached(id, tier) || pbrSetHolders(id, tier) > 0 }));
+  const holds = [...new Set(ids)].map((id) => ({ id, hold: takeHold(id, tier) }));
   const loaded = Promise.all(holds.map(({ id }) => holdPbrSet(id, tier, gl).then((s) => [id, s] as const).catch(() => null))).then((all) => {
     const sets = new Map<string, PbrSet>();
     for (const e of all) if (e) sets.set(e[0], e[1]);
@@ -33,7 +49,10 @@ export function holdDressSets(ids: readonly string[], tier: PbrTier, gl: WebGLRe
       if (!held) return;
       held = false;
       setTimeout(() => {
-        for (const h of holds) letGoPbrSet(h.id, tier, h.free);
+        for (const { id, hold } of holds) {
+          if (--hold.holds === 0) dressHolds.delete(`${id}@${tier}`);
+          letGoPbrSet(id, tier, hold.free);
+        }
       }, DRESS_KEEP_MS);
     },
   };

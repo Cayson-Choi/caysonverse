@@ -1,7 +1,7 @@
 /**
  * The exterior dress's library sets (code review 12-04 #2): held while the dress is on, against the lot banks; let go a while after it
  * comes off (a graphics switch frees the old tier's maps; a remount at the same tier finds them still in), freeing the ones the dress
- * brought in or someone held, never one others keep loaded without holding it.
+ * brought in or someone held, never one others keep loaded without holding it, also when the dress comes back before its let-go.
  */
 import type { WebGLRenderer } from "three";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -99,5 +99,33 @@ describe("the exterior dress's library sets", () => {
     expect(lib.released).toEqual(["wood_oak@1k"]);
     expect(lib.cached.has("gravel@1k")).toBe(true);
     for (const id of IDS) expect(pbrSetHolders(id, "1k")).toBe(0);
+  });
+
+  it("a remount at the same tier while the last dress's let-go is pending keeps that dress's free: the creek's gravel stays (re-review 12-04)", async () => {
+    lib.cached.add("gravel@1k"); // the creek loaded it, no hold
+    const a = holdDressSets(IDS, "1k", gl); // brings wood_oak and roof_giwa in
+    await a.loaded;
+    a.letGo();
+    vi.advanceTimersByTime(1000);
+    const b = holdDressSets(IDS, "1k", gl); // mid to low, a reconnect's new village: A's hold still counts
+    await b.loaded;
+    vi.advanceTimersByTime(1000);
+    b.letGo();
+    vi.advanceTimersByTime(DRESS_KEEP_MS - 2000); // A's let-go
+    expect(lib.released).toEqual([]);
+    for (const id of IDS) expect(pbrSetHolders(id, "1k")).toBe(1);
+    vi.advanceTimersByTime(2000); // B's, the last
+    for (const id of IDS) expect(pbrSetHolders(id, "1k")).toBe(0);
+    expect(lib.cached.has("gravel@1k")).toBe(true);
+    expect([...lib.released].sort()).toEqual(["roof_giwa@1k", "wood_oak@1k"]); // the ones the dress brought in still go
+    // and two dresses on at once (neither let go yet when the second holds) decide the same way
+    const c = holdDressSets(IDS, "1k", gl);
+    const d = holdDressSets(IDS, "1k", gl);
+    await Promise.all([c.loaded, d.loaded]);
+    c.letGo();
+    d.letGo();
+    vi.advanceTimersByTime(DRESS_KEEP_MS);
+    expect(lib.cached.has("gravel@1k")).toBe(true);
+    expect(lib.released.filter((k) => k === "gravel@1k")).toEqual([]);
   });
 });
