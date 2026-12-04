@@ -67,6 +67,8 @@ export function wornEdges(geo: BufferGeometry): BufferGeometry | null {
     rep[i] = r;
   }
   const edgeCount = new Map<string, number>();
+  // an edge's triangle's third corner: the outline edge's outward side is away from it
+  const third = new Map<string, number>();
   const nbr = new Map<number, Set<number>>();
   const link = (a: number, b: number): void => {
     (nbr.get(a) ?? nbr.set(a, new Set()).get(a)!).add(b);
@@ -78,10 +80,14 @@ export function wornEdges(geo: BufferGeometry): BufferGeometry | null {
       const b = rep[idx.getX(t + ((k + 1) % 3))];
       const key = a < b ? `${a}_${b}` : `${b}_${a}`;
       edgeCount.set(key, (edgeCount.get(key) ?? 0) + 1);
+      third.set(key, rep[idx.getX(t + ((k + 2) % 3))]);
       link(a, b);
     }
   }
-  // the outline: edges seen once; each boundary vertex's outward normal from its outline edges
+  // the outline: edges seen once; each boundary vertex's outward normal, the sum of its outline edges' own, each turned away from its
+  // triangle's third corner. (Review 2026-12-04: the edges' normals were taken from their corners' index order, half of them pointing in,
+  // and a sum of an outward and an inward one runs along the outline: a corner moved along it pulled the dirt's edge in off the lawn's,
+  // a see-through sliver by the fishing office's yard.)
   const nx = new Map<number, number>();
   const nz = new Map<number, number>();
   for (const [key, c] of edgeCount) {
@@ -89,32 +95,27 @@ export function wornEdges(geo: BufferGeometry): BufferGeometry | null {
     const [a, b] = key.split("_").map(Number);
     const dx = pos.getX(b) - pos.getX(a);
     const dz = pos.getZ(b) - pos.getZ(a);
-    const len = Math.hypot(dx, dz) || 1;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-9) continue;
+    let ex = dz / len;
+    let ez = -dx / len;
+    const o = third.get(key)!;
+    if ((pos.getX(o) - pos.getX(a)) * ex + (pos.getZ(o) - pos.getZ(a)) * ez > 0) {
+      ex = -ex;
+      ez = -ez;
+    }
     for (const v of [a, b]) {
-      nx.set(v, (nx.get(v) ?? 0) + dz / len);
-      nz.set(v, (nz.get(v) ?? 0) - dx / len);
+      nx.set(v, (nx.get(v) ?? 0) + ex);
+      nz.set(v, (nz.get(v) ?? 0) + ez);
     }
   }
-  // orient each normal away from the mesh's inside: toward the side with no triangle (a neighbour average sits inside)
+  // a corner whose edges' normals cancel (a spike of the outline) stays where it is
   const outward = new Map<number, [number, number]>();
   for (const v of nx.keys()) {
-    let mx = 0;
-    let mz = 0;
-    const ns = nbr.get(v)!;
-    for (const w of ns) {
-      mx += pos.getX(w) / ns.size;
-      mz += pos.getZ(w) / ns.size;
-    }
-    let ox = nx.get(v)!;
-    let oz = nz.get(v)!;
-    const l = Math.hypot(ox, oz) || 1;
-    ox /= l;
-    oz /= l;
-    if ((pos.getX(v) - mx) * ox + (pos.getZ(v) - mz) * oz < 0) {
-      ox = -ox;
-      oz = -oz;
-    }
-    outward.set(v, [ox, oz]);
+    const ox = nx.get(v)!;
+    const oz = nz.get(v)!;
+    const l = Math.hypot(ox, oz);
+    outward.set(v, l < 1e-3 ? [0, 0] : [ox / l, oz / l]);
   }
   // rings: 0 on the outline, 1 next to it, ... (breadth first over the mesh's edges)
   const ring = new Map<number, number>();
