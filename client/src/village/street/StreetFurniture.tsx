@@ -24,7 +24,7 @@ import { bannerFabricGeometry, bannerHardwareGeometry, lampPostGeometry, lantern
 import { fabricMaterial, glassMaterial, metalMaterial, metalTextures, poolMaterial, poolTexture, setGlassLit, streetTime, weaveTexture } from "./streetMaterials";
 import { trimOldStreetFurniture, type StreetTrimStats } from "./streetTrim";
 import { holdStreetSets } from "./streetSurfaces";
-import { awningGeometry, trimOldAwnings } from "./awnings";
+import { AWNING_LOOK, awningGeometry, trimOldAwnings } from "./awnings";
 import { canvasClothMaterial } from "./canvasCloth";
 
 /** The banners' print atlas (tools/banners): 1536 px on the rich tier, 1024 px on the light one. */
@@ -82,7 +82,7 @@ export function StreetFurniture({ root, tier }: { root: Object3D; tier: VillageT
 
   const awnings = useMemo(() => {
     const geometry = awningGeometry();
-    const material = canvasClothMaterial({ key: "street-awning", roughness: 0.9, tint: [0.9, 0.9, 0.9] });
+    const material = canvasClothMaterial({ key: "street-awning", roughness: 0.9, tint: [0.9, 0.9, 0.9], glow: AWNING_LOOK.glow });
     const mesh = new Mesh(geometry, material);
     mesh.name = "street_awnings";
     mesh.raycast = noRaycast; // decoration (the baked awnings were part of the village's look, never a target)

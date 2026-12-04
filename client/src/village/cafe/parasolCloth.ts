@@ -4,7 +4,7 @@
 
 import { DataTexture, RGBAFormat, RepeatWrapping, SRGBColorSpace, UnsignedByteType, type MeshStandardMaterial, type Texture } from "three";
 import { pbrSetInfo } from "../pbr/pbrLibrary";
-import { canvasClothMaterial } from "../street/canvasCloth";
+import { canvasClothMaterial, type ClothGlow } from "../street/canvasCloth";
 import { STREET_FABRIC } from "../street/streetSurfaces";
 
 /** The cloth's albedo until the weave's scan is in: its mean, on the cloth's UV channel (ExteriorDress disposes it). */
@@ -20,7 +20,13 @@ export function parasolTexture(): Texture {
   return t;
 }
 
+/**
+ * The parasols' night spill: the café's lit windows and the deck's warm light (its nightGlow) on their undersides, a little on their
+ * tops (without it they read cold grey over the warm terrace at night).
+ */
+export const PARASOL_GLOW: ClothGlow = Object.freeze({ over: [0.012, 0.008, 0.004] as const, under: [0.042, 0.028, 0.013] as const });
+
 /** The parasols' material (ExteriorDress's `parasol` surface): `map` is parasolTexture()'s stand-in, `spec` the surface's tint and roughness. */
 export function parasolMaterial(map: Texture, spec: { tint: readonly [number, number, number]; roughness: number }): MeshStandardMaterial {
-  return canvasClothMaterial({ key: "dress-parasol", map, tint: spec.tint, roughness: spec.roughness });
+  return canvasClothMaterial({ key: "dress-parasol", map, tint: spec.tint, roughness: spec.roughness, glow: PARASOL_GLOW });
 }

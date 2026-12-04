@@ -53,6 +53,8 @@ export const AWNING_LOOK = Object.freeze({
   arm: 0.012,
   /** Rafters at most this far apart (besides the two side arms). */
   rafterGap: 1.3,
+  /** The night spill (canvasCloth ClothGlow): the shop's lit window under the canopy, its lamps and the street's on the top and valance. */
+  glow: { over: [0.02, 0.013, 0.006] as const, under: [0.07, 0.046, 0.02] as const },
 });
 
 /** The stripes across an awning of width `w`: an odd count near `w / stripe`, at least 3. */

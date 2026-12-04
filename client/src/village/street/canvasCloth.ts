@@ -7,15 +7,18 @@
 //    relief from the height's own derivatives, fading to an even line where a stitch is under a pixel;
 //  - the sun through the canvas: from below, the cloth glows with the light on its top (and its own colour), the seams and hem (two
 //    layers) darker;
-//  - at night the moon's blue light neutral (streetSurfaces.ts STREET_NIGHT), the lamps' warmth as it is.
+//  - at night the moon's blue light neutral (streetSurfaces.ts STREET_NIGHT), the lamps' warmth as it is, and (`glow`) the warm spill
+//    of the lit windows and lamps around it on each side (the baked village's night map had it on the old canopies; ExteriorDress's
+//    nightGlow gives the terrace's deck and the cafe's siding theirs: a live canopy over them read cold grey).
 //
 // `aFab` per vertex: x, y the distance along the cloth (m) to the panel's left and right seam (or side hem); z the distance up the
 // cloth from its front edge (the fold over the valance; negative down the valance); w the valance's depth there (the hem's bottom
 // edge is where z = -w). w < 0 marks the hardware (ribs, frame, poles): its paint is the vertex colour, a satin powder coat.
 
-import { Color, DoubleSide, MeshStandardMaterial, type Texture } from "three";
+import { Color, DoubleSide, MeshStandardMaterial, Vector3, type Texture } from "three";
 import { patchHouseLight } from "../houses/housesPrep";
 import { pbrSetInfo } from "../pbr/pbrLibrary";
+import { litUniform } from "../villageModelPrep";
 import { STREET_BUMP_GLSL, STREET_FABRIC, STREET_NIGHT_PARS, bindStreetSet, streetNightShader } from "./streetSurfaces";
 
 export { CLOTH_HARDWARE } from "./clothRecords";
@@ -50,6 +53,9 @@ void main() {`;
 
 const FRAGMENT_PARS = /* glsl */ `varying vec4 vFab;
 uniform float uPcThrough;
+uniform vec3 uPcGlowOver;
+uniform vec3 uPcGlowUnder;
+uniform float uPcLit;
 ${STREET_BUMP_GLSL}
 ${STREET_NIGHT_PARS}
 float pcCloth;
@@ -106,16 +112,36 @@ if ( uSsOn.w > 0.0 && ! gl_FrontFacing && pcCloth > 0.5 ) {
 }
 float houseSunLit = 1.0;`;
 
+/** The albedo before the night's fade (the glow lights the cloth's own colour, as the lamps do). */
+const CLOTH_ALBEDO = /* glsl */ `#include <color_fragment>
+vec3 pcAlbedo = diffuseColor.rgb;`;
+
+/** The lit windows' and lamps' spill (ClothGlow), on the side facing them, once the village is lit. */
+const CLOTH_GLOW = /* glsl */ `#include <emissivemap_fragment>
+totalEmissiveRadiance += pcAlbedo * ( gl_FrontFacing ? uPcGlowOver : uPcGlowUnder ) * 2.0 * uPcLit;`;
+
 const THROUGH_END = /* glsl */ `reflectedLight.directDiffuse += ( gl_FrontFacing ? 0.0 : 1.0 ) * pcCloth * pcThrough * pcTopLit * diffuseColor.rgb * uPcThrough * ( 1.0 - 0.5 * pcBand ) * ( 1.0 - 0.45 * pcHem ) * RECIPROCAL_PI;
 #include <lights_fragment_end>`;
 
 /** The light through the canvas (CANVAS_CLOTH.through; a uniform so DEV can try it live: `window.__cvCloth`). */
 const throughUniform: { value: number } = { value: C.through };
 
+/**
+ * A cloth's night spill (linear radiance per unit albedo, times the village's lamps, like ExteriorDress's nightGlow): `over` on its top
+ * and the valance's street face (gl_FrontFacing), `under` on its underside (over a lit terrace or shop window).
+ */
+export interface ClothGlow {
+  over: readonly [number, number, number];
+  under: readonly [number, number, number];
+}
+
+/** Each cloth's glow uniforms by material key (shared by its copies; DEV tries them live). */
+const glowUniforms = new Map<string, { over: { value: Vector3 }; under: { value: Vector3 } }>();
+
 declare global {
   interface Window {
-    /** DEV only: try the canvas cloth's light-through live. */
-    __cvCloth?: (o: { through?: number }) => void;
+    /** DEV only: try the canvas cloth's light-through and a cloth's night glow live. */
+    __cvCloth?: (o: { through?: number; key?: string; over?: [number, number, number]; under?: [number, number, number] }) => void;
   }
 }
 
@@ -123,7 +149,13 @@ declare global {
  * A canvas cloth material: `map` the albedo's stand-in on channel 1 (cafe/parasolCloth's, or none: the street's own), `tint` and
  * `roughness` the surface's (roughness the cloth's mean: the scan's own variation around it). `key` names its program.
  */
-export function canvasClothMaterial(o: { key: string; map?: Texture; tint?: readonly [number, number, number]; roughness: number }): MeshStandardMaterial {
+export function canvasClothMaterial(o: {
+  key: string;
+  map?: Texture;
+  tint?: readonly [number, number, number];
+  roughness: number;
+  glow?: ClothGlow;
+}): MeshStandardMaterial {
   const map = o.map;
   const spec = { tint: o.tint ?? ([1, 1, 1] as const), roughness: o.roughness };
   const meanRough = pbrSetInfo(STREET_FABRIC).meanOrm?.[1] ?? 0.73;
@@ -136,9 +168,21 @@ export function canvasClothMaterial(o: { key: string; map?: Texture; tint?: read
     side: DoubleSide,
   });
   m.name = `M_cloth_${o.key}`;
+  const g = o.glow ?? { over: [0, 0, 0], under: [0, 0, 0] };
+  let glow = glowUniforms.get(o.key);
+  if (!glow) {
+    glow = { over: { value: new Vector3() }, under: { value: new Vector3() } };
+    glowUniforms.set(o.key, glow);
+  }
+  glow.over.value.set(g.over[0], g.over[1], g.over[2]);
+  glow.under.value.set(g.under[0], g.under[1], g.under[2]);
+  const uniforms = glow;
   if (import.meta.env.DEV && typeof window !== "undefined")
     window.__cvCloth = (t) => {
       if (t.through !== undefined) throughUniform.value = t.through;
+      const u = t.key ? glowUniforms.get(t.key) : undefined;
+      if (u && t.over) u.over.value.set(...t.over);
+      if (u && t.under) u.under.value.set(...t.under);
     };
   bindStreetSet(m, STREET_FABRIC, { channel: 1, map: true, normal: C.weave });
   patchHouseLight(m, o.key);
@@ -146,11 +190,16 @@ export function canvasClothMaterial(o: { key: string; map?: Texture; tint?: read
   m.onBeforeCompile = (shader, r) => {
     prev.call(m, shader, r);
     shader.uniforms.uPcThrough = throughUniform;
+    shader.uniforms.uPcGlowOver = uniforms.over;
+    shader.uniforms.uPcGlowUnder = uniforms.under;
+    shader.uniforms.uPcLit = litUniform;
     shader.vertexShader = shader.vertexShader.replace("void main() {", VERTEX_PARS).replace("#include <begin_vertex>", "#include <begin_vertex>\nvFab = aFab;");
     shader.fragmentShader = streetNightShader(
       shader.fragmentShader
         .replace("void main() {", FRAGMENT_PARS)
         .replace("#include <map_fragment>", CLOTH_MAP)
+        .replace("#include <color_fragment>", CLOTH_ALBEDO)
+        .replace("#include <emissivemap_fragment>", CLOTH_GLOW)
         .replace("#include <roughnessmap_fragment>", CLOTH_ROUGHNESS)
         .replace("#include <normal_fragment_maps>", CLOTH_NORMAL)
         .replace("float houseSunLit = 1.0;", THROUGH_BEGIN),

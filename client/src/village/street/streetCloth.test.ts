@@ -187,7 +187,7 @@ describe("the street sets' binding", () => {
 
 describe("canvasClothMaterial's shader", () => {
   it("every anchor it rewrites is in three's standard shader (with the houses' light)", () => {
-    const m = canvasClothMaterial({ key: "test-cloth", roughness: 0.9 });
+    const m = canvasClothMaterial({ key: "test-cloth", roughness: 0.9, glow: { over: [0.01, 0.01, 0.01], under: [0.05, 0.03, 0.01] } });
     const shader = { uniforms: UniformsUtils.clone(ShaderLib.physical.uniforms), vertexShader: ShaderLib.physical.vertexShader, fragmentShader: ShaderLib.physical.fragmentShader };
     m.onBeforeCompile(shader as never, {} as never);
     expect(shader.vertexShader).toContain("vFab = aFab;");
@@ -197,6 +197,13 @@ describe("canvasClothMaterial's shader", () => {
     // the light through comes before the houses' lamps (added after three's lights end)
     expect(f.indexOf("uPcThrough * (")).toBeLessThan(f.indexOf("uVillageLit > 0.001"));
     expect(shader.uniforms).toHaveProperty("uPcThrough");
+    // the night glow lights the albedo from before the night's fade, on the side facing the light
+    expect(f.indexOf("vec3 pcAlbedo = diffuseColor.rgb;")).toBeGreaterThan(-1);
+    expect(f.indexOf("vec3 pcAlbedo = diffuseColor.rgb;")).toBeLessThan(f.indexOf("uHouseNight"  , f.indexOf("vec3 pcAlbedo")));
+    expect(f).toContain("totalEmissiveRadiance += pcAlbedo * ( gl_FrontFacing ? uPcGlowOver : uPcGlowUnder )");
+    const u = shader.uniforms as unknown as Record<string, { value: { x: number } }>;
+    expect(u.uPcGlowUnder!.value.x).toBeCloseTo(0.05);
+    expect(u).toHaveProperty("uPcLit");
     m.dispose();
   });
 });
