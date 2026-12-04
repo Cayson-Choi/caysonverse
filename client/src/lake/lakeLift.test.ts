@@ -45,4 +45,29 @@ describe("the lake's plants the village lawn buries stand on it (review 2026-12-
     undo();
     expect(Array.from(mesh.instanceMatrix.array)).toEqual(Array.from(before));
   });
+  it("lift, undo, lift again gives the same matrices and bounds (the lake scene's effect re-runs: its cleanup undoes first); twice is once", () => {
+    const mesh = new InstancedMesh(new BoxGeometry(), new MeshBasicMaterial(), 2);
+    mesh.position.set(0.5, 0, 0);
+    [new Vector3(0.3, 0.2, 0), new Vector3(1.2, 0.1, 0.4)].forEach((p, i) => mesh.setMatrixAt(i, new Matrix4().compose(p, new Quaternion(), new Vector3(1, 1, 1))));
+    mesh.computeBoundingSphere();
+    mesh.computeBoundingBox();
+    const sphere0 = mesh.boundingSphere!.clone(), box0 = mesh.boundingBox!.clone();
+    const undo1 = liftInstances([mesh], bank);
+    const once = Float32Array.from(mesh.instanceMatrix.array);
+    const sphere1 = mesh.boundingSphere!.clone(), box1 = mesh.boundingBox!.clone();
+    expect(box1.min.y).toBeGreaterThan(box0.min.y);
+    undo1();
+    expect(mesh.boundingSphere!.equals(sphere0)).toBe(true);
+    expect(mesh.boundingBox!.equals(box0)).toBe(true);
+    const undo2 = liftInstances([mesh], bank);
+    expect(Array.from(mesh.instanceMatrix.array)).toEqual(Array.from(once));
+    expect(mesh.boundingSphere!.equals(sphere1)).toBe(true);
+    expect(mesh.boundingBox!.equals(box1)).toBe(true);
+    // lifting what is lifted moves nothing (no double lift)
+    const undo3 = liftInstances([mesh], bank);
+    expect(Array.from(mesh.instanceMatrix.array)).toEqual(Array.from(once));
+    undo3();
+    undo2();
+    expect(mesh.boundingBox!.equals(box0)).toBe(true);
+  });
 });

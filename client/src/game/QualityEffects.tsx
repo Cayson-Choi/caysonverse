@@ -2,14 +2,13 @@ import { setFrameTarget } from "./compileSafely";
 import { useLayoutEffect, useEffect, useMemo, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { ACESFilmicToneMapping, NeutralToneMapping, Vector2 } from "three";
-import { isTouchDevice } from "../device";
 import { useSettingsStore } from "../stores/settingsStore";
-import { BLOOM, QUALITY, exposureFor, resolveQuality, type GraphicsSetting, type QualityTier, type ToneCurve } from "./quality";
+import { BLOOM, QUALITY, exposureFor, type GraphicsSetting, type QualityTier, type ToneCurve } from "./quality";
 import { DEFAULT_DECAL_Y, decalY, type GroundDecal } from "./groundDecal";
 import { PostChain } from "./postChain";
 import { FrameGovernor, budgetSteps, startLevel, stepScale, useRenderBudget } from "./renderBudget";
 import { interactionPressureActive, noteInteraction } from "./renderScale";
-import { softwareGl } from "./gpuProbe";
+import { qualityFor } from "./qualityNow";
 import "./quality.css";
 
 /**
@@ -37,7 +36,7 @@ import "./quality.css";
 /** The tier in force: the player's graphics setting, or the device's call for "auto" (touch or software WebGL → light). */
 export function useQualityTier(): QualityTier {
   const graphics = useSettingsStore((s) => s.settings.graphics);
-  return resolveQuality(graphics, isTouchDevice, graphics === "auto" && softwareGl());
+  return qualityFor(graphics);
 }
 
 /** The post chain drawing the frame right now (null on the light tier): SceneWarmUp compiles for its target. */

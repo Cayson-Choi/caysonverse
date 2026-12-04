@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { decodePrimitive, loadDraco, readGlb } from "./glbFixture.testutil";
 import { LIFT_MIN, LIFT_R, LIFT_SINK, liftedBase } from "./lakeLift";
 import { seamOf, type LakeSeam } from "./lakeModelPrep";
-import { patchVillage } from "./lakeVillagePatch";
+import { patchVillage, trimGeometry } from "./lakeVillagePatch";
 
 /**
  * The village patch on the REAL models: village.glb's lawn cell at the lake (village_lm_11, LM_grass: 18k triangles) and lake.glb's seam,
@@ -54,22 +54,35 @@ describe("the village patch on the real lawn", () => {
     return { root, mesh };
   };
 
-  it("costs milliseconds, not hundreds of them: only the triangles near the outline are walked (review 2026-12-04: ~400 ms)", () => {
+  it("costs about what a few passes over the lawn do, not hundreds: only the triangles near the outline are walked (review 2026-12-04: ~400 ms)", () => {
     expect(lawn.index!.count / 3).toBeGreaterThan(15000);
     expect(seam.lawnTop).toBeDefined();
-    const times: number[] = [];
-    for (let r = 0; r < 7; r++) {
+    const run = (): void => {
       const { root, mesh } = patched();
-      const t0 = performance.now();
       const patch = patchVillage(root, seam);
-      times.push(performance.now() - t0);
       expect(mesh.geometry).not.toBe(lawn);
       patch.restore();
       expect(mesh.geometry).toBe(lawn);
-    }
-    // ~15 ms on a desktop (a20bfa7c: ~15 ms; the string-keyed walk over every triangle: 170-460 ms); the best of 7, a loaded machine's
-    // spikes left out
-    expect(Math.min(...times)).toBeLessThan(120);
+    };
+    const best = (f: () => void, reps: number): number => {
+      let b = Infinity;
+      for (let r = 0; r < reps; r++) {
+        const t0 = performance.now();
+        f();
+        b = Math.min(b, performance.now() - t0);
+      }
+      return b;
+    };
+    // against a plain pass over the same lawn (the trim: every triangle once), so a slower machine moves both: the best of several, warm
+    for (let k = 0; k < 5; k++) trimGeometry(lawn, 0, 0, "wholly");
+    run();
+    run();
+    const plain = best(() => {
+      for (let k = 0; k < 10; k++) trimGeometry(lawn, 0, 0, "wholly");
+    }, 9) / 10;
+    const patch = best(run, 7);
+    // about 20 plain passes on a desktop (12 ms against 0.55); the string-keyed walk over every triangle (e3ab4a5e) about 200 (110 ms)
+    expect(patch / plain, `patch ${patch.toFixed(1)} ms, plain pass ${plain.toFixed(2)} ms`).toBeLessThan(60);
   });
 
   it("no apron face draws the light map between two of its charts (review 2026-12-05: fine bands down the south-west bank's end)", () => {
@@ -96,6 +109,41 @@ describe("the village patch on the real lawn", () => {
     }
     expect(apron).toBeGreaterThan(100);
     expect(bad).toEqual([]);
+    patch.restore();
+  });
+
+  it("the apron is closed where it stands over the meadow: no open edge up in the air (review 2026-12-05: a 0.6 mm wedge at the chart seam)", () => {
+    // the bank's ends at x 112, z -69.5 and 45.5: the seam half of the fan started at the other chart's corner, 0.6 mm off: two open edges
+    // from the bank's top (3 m) down to the meadow, 1.6-2.2 m over it
+    const { root, mesh } = patched();
+    const patch = patchVillage(root, seam);
+    const g = mesh.geometry, pos = g.getAttribute("position"), idx = g.index!;
+    // corners in one place are one (the lawn splits them at its maps' seams)
+    const id = new Map<string, number>();
+    const at = (i: number): number => {
+      const k = `${Math.round(pos.getX(i) * 1e5)},${Math.round(pos.getY(i) * 1e5)},${Math.round(pos.getZ(i) * 1e5)}`;
+      return id.get(k) ?? id.set(k, id.size).get(k)!;
+    };
+    const edges = new Map<string, { n: number; a: number; b: number }>();
+    for (let t = 0; t < idx.count; t += 3)
+      for (let k = 0; k < 3; k++) {
+        const a = idx.getX(t + k), b = idx.getX(t + ((k + 1) % 3));
+        const p = at(a), q = at(b);
+        const key = p < q ? `${p},${q}` : `${q},${p}`;
+        const e = edges.get(key);
+        if (e) e.n++;
+        else edges.set(key, { n: 1, a, b });
+      }
+    const inside = (x: number, z: number) => seam.holes.some((r) => x > r.minX + 0.01 && x < r.maxX - 0.01 && z > r.minZ + 0.01 && z < r.maxZ - 0.01);
+    const open: string[] = [];
+    for (const { n, a, b } of edges.values()) {
+      if (n !== 1) continue;
+      const x = (pos.getX(a) + pos.getX(b)) / 2, y = (pos.getY(a) + pos.getY(b)) / 2, z = (pos.getZ(a) + pos.getZ(b)) / 2;
+      const h = seam.lawnTop!(x, z);
+      if (!inside(x, z) || h === null || y - h < 0.3) continue;
+      if (open.length < 6) open.push(`(${pos.getX(a).toFixed(3)}, ${pos.getY(a).toFixed(2)}, ${pos.getZ(a).toFixed(3)}) - (${pos.getX(b).toFixed(3)}, ${pos.getY(b).toFixed(2)}, ${pos.getZ(b).toFixed(3)}), ${(y - h).toFixed(2)} m over the meadow`);
+    }
+    expect(open).toEqual([]);
     patch.restore();
   });
 

@@ -650,6 +650,22 @@ export function sinkUnderLake(
     // an outside corner of the lawn's edge (the bank's end: the lake ground wraps round it) is rounded: a fan of runs turning from one
     // strip's normal to the other's, so the end slopes down all round (the south side's long run at APRON_SLOPE turning into the east
     // face's short one). An inside corner (one strip's edge leaves it into the other's lake side) needs none: the two strips cross.
+    // a copy of corner i (its place, after the sink) with corner j's attributes: one per pair
+    const seamTops = new Map<string, number>();
+    const seamTop = (i: number, j: number): number => {
+      if (i === j) return i;
+      const key = `${i}|${j}`;
+      let c = seamTops.get(key);
+      if (c === undefined) {
+        c = xs.length;
+        xs.push(xs[i]!);
+        ys.push(after(i));
+        zs.push(zs[i]!);
+        extra.push(sourceOf(j));
+        seamTops.set(key, c);
+      }
+      return c;
+    };
     for (const { list } of meets) {
       const seen: Array<{ nx: number; nz: number; i: number; ex: number; ez: number }> = [];
       for (const m of list) {
@@ -666,8 +682,10 @@ export function sinkUnderLake(
           const n = Math.max(1, Math.ceil(phi / APRON_FAN));
           // the fan's runs start at A's corner; the first half takes A's attributes, the rest B's (the two strips' corners may be copies
           // from two charts of the light map, a millimetre apart: one fan face between them drew the atlas between the charts): at the
-          // middle run the two meet as a seam, two copies in the same place
+          // middle run the two meet as a seam, two copies in the same place, its top too (B's attributes at A's corner: with B's own
+          // corner 0.6 mm off, a sliver of sky opened between the two halves, review 2026-12-05)
           const m = Math.floor(n / 2);
+          const bTop = seamTop(A.i, B.i);
           const dir = (k: number): readonly [number, number] => {
             const t = k / n;
             const wa = Math.sin((1 - t) * phi) / Math.sin(phi), wb = Math.sin(t * phi) / Math.sin(phi);
@@ -679,11 +697,11 @@ export function sinkUnderLake(
           for (let k = 1; k <= n; k++) {
             if (k === m + 1) {
               const [dx, dz] = m === 0 ? [A.nx, A.nz] : dir(m);
-              prev = [B.i, ...runOf(A.i, dx, dz, B.i)];
+              prev = [bTop, ...runOf(A.i, dx, dz, B.i)];
             }
             const [dx, dz] = dir(k);
             // the last is the other strip's own run (its corner may sit a millimetre off this one's)
-            const next = k === n ? [B.i, ...runOf(B.i, B.nx, B.nz)] : k > m ? [B.i, ...runOf(A.i, dx, dz, B.i)] : [A.i, ...runOf(A.i, dx, dz)];
+            const next = k === n ? [B.i, ...runOf(B.i, B.nx, B.nz)] : k > m ? [bTop, ...runOf(A.i, dx, dz, B.i)] : [A.i, ...runOf(A.i, dx, dz)];
             between(prev, next);
             prev = next;
           }

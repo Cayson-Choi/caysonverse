@@ -1,5 +1,6 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RGBAFormat, RepeatWrapping, SRGBColorSpace, UnsignedByteType, Vector3, type Material, type Texture, type WebGLRenderer } from "three";
-import { getPbrKtx2Loader, pbrUrl, PBR_ANISOTROPY, type PbrTier } from "./pbr/pbrLibrary";
+import { getPbrKtx2Loader, pbrTierFor, pbrUrl, PBR_ANISOTROPY, type PbrTier } from "./pbr/pbrLibrary";
+import { qualityNow } from "../game/qualityNow";
 import { GRASS_VARIATION_PARS } from "./grassVariation";
 import { loadTracker } from "../game/loadTracker";
 
@@ -399,7 +400,7 @@ function loadMap(gl: WebGLRenderer, tier: PbrTier, kind: "albedo" | "normal"): P
   return p;
 }
 
-type Tracked<T> = Promise<T> & { status?: "pending" | "fulfilled"; value?: T; shared?: boolean };
+type Tracked<T> = Promise<T> & { status?: "pending" | "fulfilled"; value?: T };
 const tiers = new Map<PbrTier, Tracked<LawnMaps | null>>();
 /**
  * The lawn's maps for a tier (rich: the 2K albedo and the 1K normal; light: the 1K albedo alone). Null when they could not be loaded. The
@@ -409,13 +410,6 @@ const tiers = new Map<PbrTier, Tracked<LawnMaps | null>>();
  * `retryFailedLawnMaps` (the village's ensureLawn, the park's mount).
  */
 export function loadLawnMaps(gl: WebGLRenderer, tier: PbrTier): Promise<LawnMaps | null> {
-  const p = lawnMapsFor(gl, tier);
-  // asked for by a lawn of its own (케이슨랜드's): a load the gone village no longer wants is that lawn's to let go (holdLawnMaps)
-  p.shared = true;
-  return p;
-}
-
-function lawnMapsFor(gl: WebGLRenderer, tier: PbrTier): Tracked<LawnMaps | null> {
   let p = tiers.get(tier);
   if (!p) {
     const made: Tracked<LawnMaps | null> = Promise.all([loadMap(gl, tier, "albedo"), lawnHasRelief(tier) ? loadMap(gl, tier, "normal") : null])
@@ -542,6 +536,7 @@ function activate(maps: LawnMaps | null): void {
   for (const [m, b] of bound) dress(m as LawnSlots, b);
   if (maps) retired.delete(maps);
   if (was && maps && was !== maps) release(was, maps);
+  sweep();
 }
 
 /** 케이슨랜드's own lawn material draws a tier's maps itself (parkLawn.ts): how many hold each, so a switch never frees them under it. */
@@ -552,8 +547,8 @@ const retired = new Set<LawnMaps>();
 /**
  * Hold a tier's maps while a material of its own draws them (ParkWorld's lawn, for the visit); the returned function lets go (once). A
  * quality switch meanwhile keeps them (review 2026-12-04: the village's late 2K switch freed the 1K albedo the park was drawing, and
- * the park suspended and fetched it again); the last holder's let-go frees them unless the lawns wear them by then or the village is
- * about to put them on.
+ * the park suspended and fetched it again); the last holder's let-go frees them unless the lawns wear them by then or they are the
+ * quality in force's (the village puts them on as it comes back).
  */
 export function holdLawnMaps(maps: LawnMaps): () => void {
   holders.set(maps, (holders.get(maps) ?? 0) + 1);
@@ -567,11 +562,28 @@ export function holdLawnMaps(maps: LawnMaps): () => void {
       return;
     }
     holders.delete(maps);
-    // freed unless the lawns wear them or the village is about to put them on: retired by a switch, or never the lawns' (a quality change
-    // in the park: its own 2K maps, review 2026-12-04: 7 MB left on the GPU)
-    const wasRetired = retired.delete(maps);
-    if (maps !== active && (wasRetired || wanted !== maps.tier)) free(maps, active);
+    retired.delete(maps);
+    // freed unless the lawns wear them or they are the quality in force's (the village puts them on as it comes back: review 2026-12-05,
+    // a switch to 2K in the park freed them on the way out and the village fetched them again); a quality change in the park leaves its
+    // old maps to go here (review 2026-12-04: 7 MB left on the GPU)
+    if (!stillWanted(maps)) free(maps, active);
   };
+}
+
+/** The lawns' tier in force: the player's quality as the village and 케이슨랜드 draw it (the one they ask for next). */
+const tierInForce = (): PbrTier => pbrTierFor(qualityNow());
+
+/** Maps the lawns wear, 케이슨랜드's lawn holds, or the tier in force's own (cached: the next ask takes them at once). */
+function stillWanted(maps: LawnMaps): boolean {
+  return maps === active || holders.has(maps) || (maps.tier === tierInForce() && tiers.get(maps.tier)?.value === maps);
+}
+
+/**
+ * Let go of every cached tier's maps nobody wants any more (a quality change while the village was away: the maps it had loaded for
+ * the old tier go as it puts the new tier's on).
+ */
+function sweep(): void {
+  for (const p of [...tiers.values()]) if (p.value && !stillWanted(p.value)) free(p.value, active);
 }
 
 /**
@@ -614,13 +626,13 @@ export function ensureLawn(gl: WebGLRenderer, tier: PbrTier): Promise<LawnMaps |
   retryFailedLawnMaps(tier);
   // the entry's reveal waits until the lawns show the maps (the fetch is tracked anyway; this covers the transcoding after it)
   const release = loadTracker.hold(`lawn@${tier}`);
-  const asked = lawnMapsFor(gl, tier);
-  return asked
+  return loadLawnMaps(gl, tier)
     .then((maps) => {
       if (wanted !== tier) {
-        // the village is gone (or on another tier) before they came: nobody wears them, and unless 케이슨랜드's lawn asked for them too
-        // (it holds them, and its let-go frees them) nobody will: let them go (review 2026-12-04: kept in the caches for good)
-        if (maps && !asked.shared && !holders.has(maps) && maps !== active) free(maps, active);
+        // the village is gone (or on another tier) before they came: not put on. Kept if they are the quality in force's (the village
+        // back from the hall or a house puts them on at once; 케이슨랜드 on that quality holds them), else let go (review 2026-12-04: kept
+        // in the caches for good)
+        if (maps && !stillWanted(maps)) free(maps, active);
         return maps;
       }
       if (maps && active !== maps) {
