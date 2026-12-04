@@ -63,6 +63,25 @@ export const PAVILION = Object.freeze({
   under: { boards: 1.7, members: 1.05 },
 });
 
+/**
+ * Under the roof, the light a member's face gets by its facing (vertex colour; the bake's ambient occlusion, which the old model had):
+ * `up` is the vertical part of its outward direction — straight down (-1) it sees the ground's bounce through the open sides, toward
+ * up (+1) it looks into the corner it makes with the boards it carries.
+ */
+export function underFacing(up: number): number {
+  const t = Math.min(1, Math.max(0, (0.75 - up) / 1.25));
+  return 0.42 + 0.58 * t * t * (3 - 2 * t);
+}
+
+/** …and a board's by its distance (m) from the nearest member against it: dark in the corner, open 9 cm out. */
+export function underGap(d: number): number {
+  const t = Math.min(1, Math.max(0, d / 0.09));
+  return 0.5 + 0.5 * t * t * (3 - 2 * t);
+}
+
+const grey = (k: number): V3 => [k, k, k];
+const times = (c: V3, k: number): V3 => [c[0] * k, c[1] * k, c[2] * k];
+
 /** `src`'s triangles into `dst`, their colours times `k`. */
 function appendShaded(dst: TimberBuilder, src: TimberBuilder, k: number): void {
   // (loops, not spreads: a spread of tens of thousands of numbers can overflow the call stack)
@@ -411,9 +430,12 @@ function ceilingRows(eave: number): number[] {
   return [P.crown, 0.8, 1.0, 1.25, 1.5, 1.8, P.beamLine, 2.45, 2.75, 3.05, eave].filter((w, i, all) => w <= eave && (i === 0 || w > all[i - 1]!));
 }
 
-/** A tube along a polyline (hexagonal, its two top faces left out: they sit under the boards), `region` along it from the first point. */
+/**
+ * A round rafter along a polyline (eight sides, shaded smooth; its two top faces left out: they sit in the boards), `region` along it
+ * from the first point; each corner darkened by its facing (`underFacing`: lit underneath, dark where it meets the boards).
+ */
 function rafterTube(out: TimberBuilder, pts: V3[], side: V3, r: number, region: DancheongRegion, bandLength: number, cap: boolean): void {
-  const n = 6;
+  const n = 8;
   const dirs = pts.map((_, i) => norm(sub(pts[Math.min(i + 1, pts.length - 1)]!, pts[Math.max(i - 1, 0)]!)));
   const frames = dirs.map((d) => {
     let up = cross(side, d);
@@ -421,21 +443,28 @@ function rafterTube(out: TimberBuilder, pts: V3[], side: V3, r: number, region: 
     const sd = norm(cross(d, up));
     return { up: norm(up), sd };
   });
-  const ringAt = (i: number, k: number): V3 => {
+  const dirAt = (i: number, k: number): V3 => {
     const th = Math.PI / 2 + (2 * Math.PI * k) / n;
     const f = frames[i]!;
-    return add(pts[i]!, add(scale(f.sd, r * Math.cos(th)), scale(f.up, r * Math.sin(th))));
+    return add(scale(f.sd, Math.cos(th)), scale(f.up, Math.sin(th)));
   };
+  const ringAt = (i: number, k: number): V3 => add(pts[i]!, scale(dirAt(i, k), r));
+  const shade = (i: number, k: number): V3 => grey(underFacing(dirAt(i, k)[1]));
   const along: number[] = [0];
   for (let i = 1; i < pts.length; i++) along.push(along[i - 1]! + len(sub(pts[i]!, pts[i - 1]!)));
   for (let i = 0; i + 1 < pts.length; i++) {
     const sa = Math.min(1, along[i]! / bandLength);
     const sb = Math.min(1, along[i + 1]! / bandLength);
     for (let k = 1; k < n - 1; k++) {
-      const th = Math.PI / 2 + (2 * Math.PI * (k + 0.5)) / n;
-      const f = frames[i]!;
-      const nn = norm(add(scale(f.sd, Math.cos(th)), scale(f.up, Math.sin(th))));
-      out.quad(ringAt(i, k), ringAt(i, k + 1), ringAt(i + 1, k + 1), ringAt(i + 1, k), nn, [regionUv(region, sa, k / n), regionUv(region, sa, (k + 1) / n), regionUv(region, sb, (k + 1) / n), regionUv(region, sb, k / n)], WHITE);
+      out.quadSmooth(
+        ringAt(i, k),
+        ringAt(i, k + 1),
+        ringAt(i + 1, k + 1),
+        ringAt(i + 1, k),
+        [dirAt(i, k), dirAt(i, k + 1), dirAt(i + 1, k + 1), dirAt(i + 1, k)],
+        [regionUv(region, sa, k / n), regionUv(region, sa, (k + 1) / n), regionUv(region, sb, (k + 1) / n), regionUv(region, sb, k / n)],
+        [shade(i, k), shade(i, k + 1), shade(i + 1, k + 1), shade(i + 1, k)],
+      );
     }
   }
   if (cap) {
@@ -474,7 +503,9 @@ function roundBeam(out: TimberBuilder, a: V3, b: V3, r: number, region: Dancheon
     const ob = off(k + 1);
     const na = norm(oa);
     const nb = norm(ob);
-    out.quadSmooth(add(a, oa), add(b, oa), add(b, ob), add(a, ob), [na, na, nb, nb], [regionUv(region, 0, tOf(k)), regionUv(region, 1, tOf(k)), regionUv(region, 1, tOf(k + 1)), regionUv(region, 0, tOf(k + 1))], WHITE);
+    const sa = grey(underFacing(na[1]));
+    const sb = grey(underFacing(nb[1]));
+    out.quadSmooth(add(a, oa), add(b, oa), add(b, ob), add(a, ob), [na, na, nb, nb], [regionUv(region, 0, tOf(k)), regionUv(region, 1, tOf(k)), regionUv(region, 1, tOf(k + 1)), regionUv(region, 0, tOf(k + 1))], [sa, sa, sb, sb]);
   }
   // the ends: 석간주
   for (const [p, sg] of [
@@ -490,6 +521,9 @@ function roundBeam(out: TimberBuilder, a: V3, b: V3, r: number, region: Dancheon
   }
 }
 
+/** A square member's sides where they meet the boards above them (`underFacing` of a face looking along the boards). */
+const TOP_EDGE = grey(underFacing(0.6));
+
 /** A square member under a line of points (the 추녀, the crown's frame): two sides and a soffit, `region` along it from the first point. */
 function squareMember(out: TimberBuilder, tops: V3[], halfWidth: number, depth: number, region: DancheongRegion, bandLength: number, endRegion: DancheongRegion | null): void {
   const d0 = norm(sub(tops[tops.length - 1]!, tops[0]!));
@@ -503,7 +537,7 @@ function squareMember(out: TimberBuilder, tops: V3[], halfWidth: number, depth: 
     const down: V3 = [0, -depth, 0];
     for (const sg of [-1, 1]) {
       const o = scale(side, sg * halfWidth);
-      out.quad(add(a, o), add(b, o), add(add(b, o), down), add(add(a, o), down), scale(side, sg), [regionUv(region, S(i), 1), regionUv(region, S(i + 1), 1), regionUv(region, S(i + 1), 0), regionUv(region, S(i), 0)], WHITE);
+      out.quad(add(a, o), add(b, o), add(add(b, o), down), add(add(a, o), down), scale(side, sg), [regionUv(region, S(i), 1), regionUv(region, S(i + 1), 1), regionUv(region, S(i + 1), 0), regionUv(region, S(i), 0)], [TOP_EDGE, TOP_EDGE, WHITE, WHITE]);
     }
     const l = scale(side, -halfWidth);
     const rr = scale(side, halfWidth);
@@ -520,6 +554,31 @@ function squareMember(out: TimberBuilder, tops: V3[], halfWidth: number, depth: 
   }
 }
 
+/** The crown's ring frame's and the 추녀's half widths (m). */
+const FRAME_HALF = 0.08;
+const HIP_HALF = 0.08;
+
+/** One 서까래 of a side (the same on every side): its place along the eave and its run, from the eave in to the hip's 추녀 or the crown's frame. */
+interface Rafter {
+  a: number;
+  wo: number;
+  wi: number;
+}
+
+function rafterLines(C: PavilionCeiling): Rafter[] {
+  const P = PAVILION;
+  const span = C.eave - 0.35;
+  const count = Math.floor((2 * span) / P.rafterPitch);
+  const out: Rafter[] = [];
+  for (let i = 0; i <= count; i++) {
+    const a = -span + (i * 2 * span) / count;
+    const wo = C.eave - 0.14;
+    const wi = Math.max(Math.abs(a) + 0.09, P.crown + FRAME_HALF + 0.005);
+    if (wo - wi >= 0.25) out.push({ a, wo, wi });
+  }
+  return out;
+}
+
 /**
  * Under the pavilion's roof (from the roof's faces; see the module). The ceiling rests on the 서까래 and they on the 도리: straight
  * from the 도리 line out to the eave, where it meets the tiles' edge `eaveDepth` under them (the corners' lift with it), and up to a
@@ -533,31 +592,49 @@ export function pavilionCeiling(roofFaces: BufferGeometry): BufferGeometry | nul
   const boards = new TimberBuilder();
   const out = new TimberBuilder();
   const rows = ceilingRows(C.eave);
-  const LAMBDA = 16;
-  // the boards: one grid per side between its hips (a = lambda * w), 뇌록 on the paint strip
+  const k = P.crown;
+  const fw = FRAME_HALF;
+  const r = P.rafterRadius;
+  const rafters = rafterLines(C);
+  // the boards: one grid per side between its hips, 뇌록 on the paint strip; its columns run along the rafters' sides (the dark where a
+  // board meets a rafter, a 추녀 or the crown's frame: `underGap`) and between them (the open middle)
+  const cols = new Set<number>([-C.eave, C.eave]);
+  for (const [i, f] of rafters.entries()) {
+    for (const d of [-r - 0.09, -r, r, r + 0.09]) cols.add(f.a + d);
+    const next = rafters[i + 1];
+    if (next) cols.add((f.a + next.a) / 2);
+  }
+  const as = [...cols].filter((a) => Math.abs(a) <= C.eave).sort((x, y) => x - y);
+  const gap = (w: number, a: number): number => {
+    let d = Math.min((w - Math.abs(a)) / Math.SQRT2 - HIP_HALF, w - k - fw);
+    for (const f of rafters) if (w >= f.wi - 0.02 && w <= f.wo + 0.02) d = Math.min(d, Math.abs(a - f.a) - r);
+    return underGap(d);
+  };
   for (const side of SIDES) {
     for (let i = 0; i + 1 < rows.length; i++) {
-      for (let j = 0; j < LAMBDA; j++) {
-        const q = (wi: number, lj: number): V3 => {
+      for (let j = 0; j + 1 < as.length; j++) {
+        // a corner (the row's w, the column's a, held inside the hips: |a| <= w)
+        const at = (wi: number, aj: number): readonly [number, number] => {
           const w = rows[wi]!;
-          const a = (-1 + (2 * lj) / LAMBDA) * w;
-          return C.point(side, w, a, C.y(side, w, a));
+          return [w, Math.max(-w, Math.min(w, as[aj]!))];
         };
-        const st = (wi: number, lj: number): UV => regionUv("paint", (rows[wi]! - P.crown) / (C.eave - P.crown), lj / LAMBDA);
-        const a = q(i, j), b = q(i, j + 1), c = q(i + 1, j + 1), d = q(i + 1, j);
+        const cs = [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)] as const;
+        const ps = cs.map(([w, a]) => C.point(side, w, a, C.y(side, w, a)));
+        const st = cs.map(([w, a]): UV => regionUv("paint", (w - P.crown) / (C.eave - P.crown), (a / w + 1) / 2));
+        const co = cs.map(([w, a]) => times(LOK_CEILING, gap(w, a)));
+        const [a, b, c, d] = ps as [V3, V3, V3, V3];
         const n1 = norm(cross(sub(b, a), sub(c, a)));
-        boards.tri(a, b, c, n1[1] > 0 ? scale(n1, -1) : n1, st(i, j), st(i, j + 1), st(i + 1, j + 1), LOK_CEILING);
+        boards.tri(a, b, c, n1[1] > 0 ? scale(n1, -1) : n1, st[0]!, st[1]!, st[2]!, [co[0]!, co[1]!, co[2]!]);
         const n2 = norm(cross(sub(c, a), sub(d, a)));
-        boards.tri(a, c, d, n2[1] > 0 ? scale(n2, -1) : n2, st(i, j), st(i + 1, j + 1), st(i + 1, j), LOK_CEILING);
+        boards.tri(a, c, d, n2[1] > 0 ? scale(n2, -1) : n2, st[0]!, st[2]!, st[3]!, [co[0]!, co[2]!, co[3]!]);
       }
     }
   }
-  // the crown: the boards across the top, under the closed crown
-  const k = P.crown;
+  // the crown: the boards across the top, under the closed crown (in its frame's shade)
   const yc = C.yCrown;
-  boards.quad([C.cx - k, yc, C.cz - k], [C.cx + k, yc, C.cz - k], [C.cx + k, yc, C.cz + k], [C.cx - k, yc, C.cz + k], [0, -1, 0], [regionUv("paint", 0, 0), regionUv("paint", 0.2, 0), regionUv("paint", 0.2, 1), regionUv("paint", 0, 1)], LOK_CEILING);
+  const crownShade = times(LOK_CEILING, underGap(0.03));
+  boards.quad([C.cx - k, yc, C.cz - k], [C.cx + k, yc, C.cz - k], [C.cx + k, yc, C.cz + k], [C.cx - k, yc, C.cz + k], [0, -1, 0], [regionUv("paint", 0, 0), regionUv("paint", 0.2, 0), regionUv("paint", 0.2, 1), regionUv("paint", 0, 1)], crownShade);
   // the crown's ring frame (N / S full, E / W between them: no shared planes)
-  const fw = 0.08;
   for (const [si, side] of SIDES.entries()) {
     const ext = si % 2 === 0 ? k + fw : k - fw;
     squareMember(out, [C.point(side, k, -ext, yc + 0.005), C.point(side, k, ext, yc + 0.005)], fw, 0.16, "beam_b", 2 * ext, null);
@@ -568,15 +645,8 @@ export function pavilionCeiling(roofFaces: BufferGeometry): BufferGeometry | nul
     roundBeam(out, C.point(side, P.beamLine, -P.beamEnd, y), C.point(side, P.beamLine, P.beamEnd, y), P.doriRadius, "beam_b");
   }
   // the 서까래: from the eave (rosette ends just inside the tiles' edge) in to the hips' 추녀 or the crown's frame
-  const r = P.rafterRadius;
-  const span = C.eave - 0.35;
-  const count = Math.floor((2 * span) / P.rafterPitch);
   for (const side of SIDES) {
-    for (let i = 0; i <= count; i++) {
-      const a = -span + (i * 2 * span) / count;
-      const wo = C.eave - 0.14;
-      const wi = Math.max(Math.abs(a) + 0.09, k + fw + 0.005);
-      if (wo - wi < 0.25) continue;
+    for (const { a, wo, wi } of rafters) {
       const ws = [wo, 2.75, P.beamLine, 1.8, 1.5, 1.2, 0.9, wi].filter((w) => w <= wo && w >= wi);
       if (ws[ws.length - 1] !== wi) ws.push(wi);
       const pts = [...new Set(ws)].map((w) => C.point(side, w, a, C.y(side, w, a) - 0.9 * r));
@@ -589,7 +659,7 @@ export function pavilionCeiling(roofFaces: BufferGeometry): BufferGeometry | nul
     const ss = [C.eave - 0.07, 3.05, 2.75, P.beamLine, 1.8, 1.5, 1.2, 0.9, k + fw].filter((s) => s <= C.eave);
     // the hip at a = +w of this side (the corner it shares with the next side)
     const tops = ss.map((s) => C.point(side, s, s, C.y(side, s, s) + 0.005));
-    squareMember(out, tops, 0.08, 0.2, "rafter", 1.6, "buyeon_end");
+    squareMember(out, tops, HIP_HALF, 0.2, "rafter", 1.6, "buyeon_end");
   }
   const all = new TimberBuilder();
   appendShaded(all, boards, P.under.boards);

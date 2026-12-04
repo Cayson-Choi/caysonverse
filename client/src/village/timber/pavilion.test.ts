@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BufferGeometry, Float32BufferAttribute } from "three";
 import { DANCHEONG, PINE_BOARDS } from "./timberGeometry";
-import { MARU, PAVILION, PAVILION_SIDES, PavilionCeiling, RoofHeights, pavilionCeiling, pavilionFloor, pavilionPaint, pavilionRoof } from "./pavilion";
+import { MARU, PAVILION, PAVILION_SIDES, PavilionCeiling, RoofHeights, pavilionCeiling, pavilionFloor, pavilionPaint, pavilionRoof, underFacing, underGap } from "./pavilion";
 import { pbrSetInfo } from "../pbr/pbrLibrary";
 
 type Soup = { P: number[]; N: number[] };
@@ -216,6 +216,43 @@ describe("the pavilion (정자)", () => {
       [0.4, -3.1],
       [3.1, 3.0],
     ]) expect(covers(g, ROOF.cx + dx!, ROOF.cz + dz!)).toBe(true);
+  });
+
+  it("the ceiling reads in depth: boards dark where they meet a rafter and open between, rafters lit underneath and dark against the boards", () => {
+    // the shades: monotonic, the corner about half the open board, a rafter's top under half its underside
+    expect(underGap(-0.01)).toBeCloseTo(0.5, 6);
+    expect(underGap(0.09)).toBeCloseTo(1, 6);
+    expect(underGap(0.03)).toBeGreaterThan(underGap(0.01));
+    expect(underFacing(-1)).toBeCloseTo(1, 6);
+    expect(underFacing(0.75)).toBeCloseTo(0.42, 6);
+    expect(underFacing(0)).toBeGreaterThan(underFacing(0.5));
+    const g = pavilionCeiling(hipRoof())!;
+    const pos = g.getAttribute("position");
+    const col = g.getAttribute("color");
+    const nrm = g.getAttribute("normal");
+    // the boards (뇌록: green over red) of the south side's middle band, across one metre of the eave: dark and open columns in turn
+    const boards: Array<[number, number]> = [];
+    let litUnder = 0;
+    let darkTop = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const r = col.getX(i), gr = col.getY(i), b = col.getZ(i);
+      const x = pos.getX(i) - ROOF.cx, w = ROOF.cz - pos.getZ(i);
+      if (gr > r * 1.15) {
+        if (w > 1.2 && w < 1.6 && Math.abs(x) < 0.5) boards.push([x, gr]);
+      } else if (Math.abs(r - gr) < 1e-6 && Math.abs(gr - b) < 1e-6) {
+        // a member's corner: facing down, lit; facing up into the boards, dark
+        if (nrm.getY(i) < -0.9 && r > 0.95) litUnder++;
+        if (nrm.getY(i) > 0.5 && r < 0.6) darkTop++;
+      }
+    }
+    expect(boards.length).toBeGreaterThan(20);
+    const gs = boards.map(([, v]) => v);
+    expect(Math.min(...gs)).toBeLessThan(Math.max(...gs) * 0.6);
+    // the open middles fall half way between the rafters (0.3 m apart): bright samples are not all on one side
+    const bright = boards.filter(([, v]) => v > Math.max(...gs) * 0.95).map(([x]) => x);
+    expect(Math.max(...bright) - Math.min(...bright)).toBeGreaterThan(0.25);
+    expect(litUnder).toBeGreaterThan(100);
+    expect(darkTop).toBeGreaterThan(100);
   });
 
   it("the tile roof: its own faces, the crown closed under the cap, an eave edge on every side", () => {

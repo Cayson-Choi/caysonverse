@@ -44,6 +44,23 @@ describe("loadTracker: every file three is fetching, whichever manager", () => {
     expect(got).toEqual(["A", "again", ["err", "404"]]);
   });
 
+  it("a hold counts as one request in flight until released (once); its end does not restart the quiet wait", () => {
+    let t = 0;
+    const { tracker } = createLoadTracker(() => t);
+    t = 3;
+    const release = tracker.hold("exterior-dress");
+    expect(tracker.pending()).toBe(1);
+    expect(tracker.urls()).toEqual(["(exterior-dress)"]);
+    expect(tracker.lastChange()).toBe(3);
+    t = 10;
+    release();
+    release();
+    expect(tracker.pending()).toBe(0);
+    expect(tracker.ended()).toBe(1);
+    expect(tracker.urls()).toEqual([]);
+    expect(tracker.lastChange()).toBe(3);
+  });
+
   it("a load that throws at once is not left counted", () => {
     const { tracker, trackLoaderPrototype } = createLoadTracker();
     class Bad {

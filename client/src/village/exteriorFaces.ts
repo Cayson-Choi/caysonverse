@@ -205,7 +205,8 @@ export const SURFACES: Readonly<Record<string, SurfaceSpec>> = Object.freeze({
   sidingDark: { pbr: "wood_siding", uv: { mode: "box" }, tint: [1.0, 0.62, 0.4], normalStrength: 1.4, roughness: 0.95, metalness: 0, nightGlow: [0.05, 0.025, 0.011] },
   // 목재 실사화 (2026-12-04, timber/): the decks on the pine scan (true 14.5 cm boards, oiled: a little sheen), the frames on the oak,
   // the 정자's paint on the temple's 단청 atlas. Each board's / part's tone and the paints come in the vertex colour.
-  maru: { pbr: "wood_pine_natural", uv: { mode: "box" }, tint: [1.0, 0.86, 0.7], normalStrength: 1.3, roughness: 0.8, metalness: 0, vertexColors: true },
+  // oiled 마루 (a finished honey tone beside the 석간주 posts; the raw pine read yellow next to them: lead review 12-04)
+  maru: { pbr: "wood_pine_natural", uv: { mode: "box" }, tint: [0.86, 0.66, 0.46], normalStrength: 1.3, roughness: 0.72, metalness: 0, vertexColors: true },
   dancheong: { pbr: "dancheong_wood", uv: { mode: "box" }, tint: [1, 1, 1], normalStrength: 1, roughness: 0.9, metalness: 0, vertexColors: true },
   dancheongUnder: { pbr: "dancheong_wood", uv: { mode: "box" }, tint: [1, 1, 1], normalStrength: 1, roughness: 0.9, metalness: 0, vertexColors: true, sun: 0 },
   bridgeDeck: { pbr: "wood_pine_natural", uv: { mode: "box" }, tint: [1.05, 0.72, 0.48], normalStrength: 1.3, roughness: 0.85, metalness: 0, vertexColors: true },

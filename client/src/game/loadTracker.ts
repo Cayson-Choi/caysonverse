@@ -28,6 +28,13 @@ export interface LoadTracker {
   /** The urls in flight (for a log line when a stage gives up waiting). */
   urls(): string[];
   subscribe(listener: () => void): () => void;
+  /**
+   * Work that is not a file but is part of the load — files already in whose result still has to be made and put in the scene (the
+   * exterior dress: its sets' maps transcoded, its meshes built): counted as one request in flight from now until the returned release
+   * (once; later calls do nothing). Its start is a change; its end is not — nothing is fetched because of it, so a stage waiting for the
+   * files to settle does not wait `quietMs` again after it.
+   */
+  hold(label: string): () => void;
 }
 
 export function createLoadTracker(now: () => number = () => (typeof performance !== "undefined" ? performance.now() : Date.now())) {
@@ -47,10 +54,10 @@ export function createLoadTracker(now: () => number = () => (typeof performance 
     inFlight.set(url, (inFlight.get(url) ?? 0) + 1);
     emit();
   };
-  const end = (url: string) => {
+  const end = (url: string, change = true) => {
     ended++;
     pending = Math.max(0, pending - 1);
-    last = now();
+    if (change) last = now();
     const n = (inFlight.get(url) ?? 1) - 1;
     if (n > 0) inFlight.set(url, n);
     else inFlight.delete(url);
@@ -102,6 +109,16 @@ export function createLoadTracker(now: () => number = () => (typeof performance 
     subscribe(l) {
       listeners.add(l);
       return () => listeners.delete(l);
+    },
+    hold(label) {
+      const key = `(${label})`;
+      begin(key);
+      let open = true;
+      return () => {
+        if (!open) return;
+        open = false;
+        end(key, false);
+      };
     },
   };
   return { tracker, trackLoaderPrototype };

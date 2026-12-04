@@ -60,6 +60,13 @@ export function toneOf(seed: number, spread: number): [number, number, number] {
   return [1 + k + w, 1 + k, 1 + k - w];
 }
 
+/** A colour per corner of a triangle / a quad (a shading that changes across a face: the dark where two parts meet). */
+export type Corners3 = readonly [V3, V3, V3];
+export type Corners4 = readonly [V3, V3, V3, V3];
+const isOne = (c: V3 | readonly V3[]): c is V3 => typeof c[0] === "number";
+const corner = (c: V3 | Corners3, k: number): V3 => (isOne(c) ? c : c[k]!);
+const split3 = (c: V3 | Corners4, i: number, j: number, k: number): V3 | Corners3 => (isOne(c) ? c : [c[i]!, c[j]!, c[k]!]);
+
 /** Collects triangles: position, normal, uv, colour. Winding follows the given normal. */
 export class TimberBuilder {
   readonly P: number[] = [];
@@ -71,29 +78,31 @@ export class TimberBuilder {
     return this.P.length / 9;
   }
 
-  tri(a: V3, b: V3, c: V3, n: V3, ua: UV, ub: UV, uc: UV, col: V3): void {
+  /** `col`: one colour, or one per corner (a, b, c). */
+  tri(a: V3, b: V3, c: V3, n: V3, ua: UV, ub: UV, uc: UV, col: V3 | Corners3): void {
     const g = cross(sub(b, a), sub(c, a));
     if (len(g) < 1e-12) return;
-    const flip = dot(g, n) < 0;
-    const pts = flip ? [a, c, b] : [a, b, c];
-    const uvs = flip ? [ua, uc, ub] : [ua, ub, uc];
-    for (let k = 0; k < 3; k++) {
+    const order = dot(g, n) < 0 ? [0, 2, 1] : [0, 1, 2];
+    const pts = [a, b, c];
+    const uvs = [ua, ub, uc];
+    for (const k of order) {
       const p = pts[k]!;
+      const q = corner(col, k);
       this.P.push(p[0], p[1], p[2]);
       this.N.push(n[0], n[1], n[2]);
       this.U.push(uvs[k]![0], uvs[k]![1]);
-      this.C.push(col[0], col[1], col[2]);
+      this.C.push(q[0], q[1], q[2]);
     }
   }
 
-  /** A quad a b c d (in order round it) facing `n`. */
-  quad(a: V3, b: V3, c: V3, d: V3, n: V3, uv: readonly [UV, UV, UV, UV], col: V3): void {
-    this.tri(a, b, c, n, uv[0], uv[1], uv[2], col);
-    this.tri(a, c, d, n, uv[0], uv[2], uv[3], col);
+  /** A quad a b c d (in order round it) facing `n`; `col` one colour or one per corner. */
+  quad(a: V3, b: V3, c: V3, d: V3, n: V3, uv: readonly [UV, UV, UV, UV], col: V3 | Corners4): void {
+    this.tri(a, b, c, n, uv[0], uv[1], uv[2], split3(col, 0, 1, 2));
+    this.tri(a, c, d, n, uv[0], uv[2], uv[3], split3(col, 0, 2, 3));
   }
 
   /** A triangle with its own normal at each corner (a round part, shaded smooth); the winding follows their mean. */
-  triSmooth(a: V3, b: V3, c: V3, ns: readonly [V3, V3, V3], ua: UV, ub: UV, uc: UV, col: V3): void {
+  triSmooth(a: V3, b: V3, c: V3, ns: readonly [V3, V3, V3], ua: UV, ub: UV, uc: UV, col: V3 | Corners3): void {
     const g = cross(sub(b, a), sub(c, a));
     if (len(g) < 1e-12) return;
     const m: V3 = [ns[0][0] + ns[1][0] + ns[2][0], ns[0][1] + ns[1][1] + ns[2][1], ns[0][2] + ns[1][2] + ns[2][2]];
@@ -103,17 +112,18 @@ export class TimberBuilder {
     for (const k of order) {
       const p = pts[k]!;
       const n = ns[k]!;
+      const q = corner(col, k);
       this.P.push(p[0], p[1], p[2]);
       this.N.push(n[0], n[1], n[2]);
       this.U.push(uvs[k]![0], uvs[k]![1]);
-      this.C.push(col[0], col[1], col[2]);
+      this.C.push(q[0], q[1], q[2]);
     }
   }
 
-  /** A quad with a normal per corner (see triSmooth). */
-  quadSmooth(a: V3, b: V3, c: V3, d: V3, ns: readonly [V3, V3, V3, V3], uv: readonly [UV, UV, UV, UV], col: V3): void {
-    this.triSmooth(a, b, c, [ns[0], ns[1], ns[2]], uv[0], uv[1], uv[2], col);
-    this.triSmooth(a, c, d, [ns[0], ns[2], ns[3]], uv[0], uv[2], uv[3], col);
+  /** A quad with a normal per corner (see triSmooth); `col` one colour or one per corner. */
+  quadSmooth(a: V3, b: V3, c: V3, d: V3, ns: readonly [V3, V3, V3, V3], uv: readonly [UV, UV, UV, UV], col: V3 | Corners4): void {
+    this.triSmooth(a, b, c, [ns[0], ns[1], ns[2]], uv[0], uv[1], uv[2], split3(col, 0, 1, 2));
+    this.triSmooth(a, c, d, [ns[0], ns[2], ns[3]], uv[0], uv[2], uv[3], split3(col, 0, 2, 3));
   }
 
   geometry(): BufferGeometry {

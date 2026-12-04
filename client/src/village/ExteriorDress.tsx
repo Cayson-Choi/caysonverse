@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { loadTracker } from "../game/loadTracker";
 import { useThree } from "@react-three/fiber";
 import {
   CanvasTexture,
@@ -351,6 +352,10 @@ export function ExteriorDress({ root, tier }: { root: Object3D; tier: VillageTie
     let cancelled = false;
     let undo: (() => void) | null = null;
     const textures: Texture[] = [];
+    // the entry's reveal waits for the dress to be on (EntryReveal: its warm-up then compiles the dress's programs and uploads its maps).
+    // Its files were in before the reveal, but put on after the warm-up (its maps still transcoding) they were made the first time the
+    // pavilion, the bridge or the terrace came into view: their draws held back for a second there, the frames stuttering.
+    const release = loadTracker.hold("exterior-dress");
     void (async () => {
       try {
         const splits = findSplits(root);
@@ -387,10 +392,13 @@ export function ExteriorDress({ root, tier }: { root: Object3D; tier: VillageTie
       } catch (e) {
         // an optional dressing: the village stands without it
         console.error("[exterior dress]", e);
+      } finally {
+        release();
       }
     })();
     return () => {
       cancelled = true;
+      release();
       undo?.();
       for (const t of textures) t.dispose();
       if (import.meta.env.DEV) delete window.__cvDress;
