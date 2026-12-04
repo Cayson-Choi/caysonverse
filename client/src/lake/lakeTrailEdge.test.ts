@@ -1,8 +1,7 @@
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { BufferAttribute, BufferGeometry } from "three";
+import type { BufferGeometry } from "three";
 import { beforeAll, describe, expect, it } from "vitest";
+import { decodePrimitive, loadDraco, readGlb } from "./glbFixture.testutil";
 import { wornEdges } from "./lakeTrailEdge";
 
 /**
@@ -10,52 +9,6 @@ import { wornEdges } from "./lakeTrailEdge";
  * office's yard, where the lake-look walk stops: the rim's vertices moved along a normal that pointed along the outline, not out of it).
  */
 const LAKE = fileURLToPath(new URL("../../public/models/lake/lake.glb", import.meta.url));
-const require = createRequire(import.meta.url);
-
-type Json = any;
-let D: any;
-function readGlb(file: string): { json: Json; bin: Buffer } {
-  const b = readFileSync(file);
-  let off = 12, json: Json = null, bin = Buffer.alloc(0);
-  while (off < b.readUInt32LE(8)) {
-    const len = b.readUInt32LE(off), type = b.readUInt32LE(off + 4), body = b.subarray(off + 8, off + 8 + len);
-    if (type === 0x4e4f534a) json = JSON.parse(body.toString("utf8"));
-    else if (type === 0x004e4942) bin = body;
-    off += 8 + len;
-  }
-  return { json, bin };
-}
-/** A Draco primitive as a geometry (every attribute, the index). */
-function decode(json: Json, bin: Buffer, prim: any): BufferGeometry {
-  const ext = prim.extensions.KHR_draco_mesh_compression;
-  const v = json.bufferViews[ext.bufferView];
-  const data = bin.subarray(v.byteOffset ?? 0, (v.byteOffset ?? 0) + v.byteLength);
-  const dec = new D.Decoder(), buf = new D.DecoderBuffer();
-  buf.Init(new Int8Array(data.buffer, data.byteOffset, data.byteLength), data.byteLength);
-  const mesh = new D.Mesh();
-  if (!dec.DecodeBufferToMesh(buf, mesh).ok()) throw new Error("draco");
-  const nf = mesh.num_faces(), np = mesh.num_points();
-  const index: number[] = [];
-  const ia = new D.DracoInt32Array();
-  for (let f = 0; f < nf; f++) {
-    dec.GetFaceFromMesh(mesh, f, ia);
-    for (let k = 0; k < 3; k++) index.push(ia.GetValue(k));
-  }
-  const g = new BufferGeometry();
-  const names: Record<string, string> = { POSITION: "position", TEXCOORD_0: "uv", TEXCOORD_1: "uv1", COLOR_0: "color" };
-  for (const [name, id] of Object.entries(ext.attributes as Record<string, number>)) {
-    const a = dec.GetAttributeByUniqueId(mesh, id), n = a.num_components();
-    const fa = new D.DracoFloat32Array();
-    dec.GetAttributeFloatForAllPoints(mesh, a, fa);
-    const d = new Float32Array(np * n);
-    for (let i = 0; i < np * n; i++) d[i] = fa.GetValue(i);
-    D.destroy(fa);
-    if (names[name]) g.setAttribute(names[name], new BufferAttribute(d, n));
-  }
-  for (const o of [ia, mesh, buf, dec]) D.destroy(o);
-  g.setIndex(index);
-  return g;
-}
 
 /** Is a point (x, z) on any of the geometries' triangles (seen from above)? A 1 m bucket grid over each. */
 function coverOf(geos: BufferGeometry[]): (x: number, z: number) => boolean {
@@ -109,11 +62,11 @@ function outline(g: BufferGeometry): Array<[number, number, number, number]> {
 describe("the trail's worn edge on lake.glb's ground", () => {
   let grounds: Record<string, BufferGeometry>;
   beforeAll(async () => {
-    D = await (require("draco3d") as { createDecoderModule(o: object): Promise<unknown> }).createDecoderModule({});
+    await loadDraco();
     const { json, bin } = readGlb(LAKE);
     grounds = {};
     for (const m of json.meshes)
-      if (m.name === "lake_ground") for (const p of m.primitives) grounds[json.materials[p.material].name] = decode(json, bin, p);
+      if (m.name === "lake_ground") for (const p of m.primitives) grounds[json.materials[p.material].name] = decodePrimitive(json, bin, p);
   });
 
   it("wearing the dirt's and the gravel's edges opens no gap to the ground beside them: every centimetre of their outline stays covered", () => {

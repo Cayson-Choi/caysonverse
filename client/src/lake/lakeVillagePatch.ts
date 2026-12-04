@@ -12,7 +12,7 @@
 
 import { BufferAttribute, BufferGeometry, Matrix4, Uint16BufferAttribute, Uint32BufferAttribute, type InstancedMesh, type Mesh, type Object3D } from "three";
 import { LAKE_AREA } from "@caysonverse/shared/village/lakeLayout";
-import { DEFAULT_SEAM, cellKey, type LakeSeam, type LawnTop, type SeamRect } from "./lakeModelPrep";
+import { DEFAULT_SEAM, cellKey, topOfTriangles, type LakeSeam, type LawnTop, type SeamRect } from "./lakeModelPrep";
 
 /** The zone R: the lake area (the greybox's cut; lake.glb brings its own seam rectangles, `extras.lake.seam`). */
 export const LAKE_CUT = LAKE_AREA;
@@ -33,6 +33,11 @@ export interface PatchStats {
 
 export interface VillagePatch {
   stats: PatchStats;
+  /**
+   * The village lawn's height where it is drawn inside the lake ground's outline (the cut pieces and the bank's ends' aprons), null
+   * elsewhere; undefined when nothing of it is. The lake lifts its plants that this lawn would bury onto it (lakeLift.ts).
+   */
+  cover?: LawnTop;
   restore(): void;
 }
 
@@ -117,16 +122,22 @@ const SINK_CLEAR = 0.06;
  * (the pieces there keep their corners), and inside it a point the lake's lawn does not reach (its dirt, a path) moves at most this.
  */
 export const SEAM_UNCOVERED_MOVE = 0.03;
-/** A vertex this close (m) to a cut line is on it. */
-const ON_LINE = 1e-4;
+/**
+ * A corner this close (m) to a cut line is on it: the cut leaves it whole, with no sliver a hair wide beside it (the lawn's corners sit up
+ * to half a millimetre off the outline's lines; review 2026-12-04: 147 new triangles under 2 mm thin). Nothing moves for it: the pieces
+ * still tile their triangle exactly, one of them reaching that hair over the line.
+ */
+const ON_LINE = 2e-3;
 /** An inside piece standing this much (m) over the lake's lawn once sunk is taken out (only the bank's ends: elsewhere the two meet); the apron
  * below closes the step that leaves at the outline. */
 const SEAM_STANDS = 0.1;
+/** An inside piece the lake's lawn covers all over is taken out too if any of it is less than this (m) under that lawn. */
+const SEAM_UNDER = 0.03;
 /**
  * The apron: a step (m) of the lawn's edge over the lake's lawn it closes; its slope (rise over run: about 31 degrees, a little under the
  * winter noon sun's height, so it casts no hard shadow of its own on the meadow) and the farthest it runs (m); its march (m).
  */
-const APRON_STEP = 0.01;
+const APRON_STEP = 0.005;
 const APRON_SLOPE = 0.6;
 const APRON_MAX = 6;
 const APRON_MARCH = 0.05;
@@ -153,6 +164,8 @@ export interface SeamedLawn {
   /** Inside pieces still over the lake's lawn once sunk (taken out), and the apron's triangles. */
   dropped: number;
   apron: number;
+  /** What it draws inside the outline (the pieces kept there and the apron), in world space: x, y, z of each corner. */
+  cover: Float32Array;
 }
 
 /**
@@ -166,7 +179,14 @@ export interface SeamedLawn {
  * ground. What stays over that ground is the village's own height on the outline itself (the bank's end, where the two grounds
  * differ). A copy with its own attributes, or null when nothing sinks.
  */
-export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: number, top: LawnTop, cut: readonly SeamRect[]): SeamedLawn | null {
+export function sinkUnderLake(
+  geo: BufferGeometry,
+  tx: number,
+  ty: number,
+  tz: number,
+  top: LawnTop,
+  cut: readonly SeamRect[],
+): SeamedLawn | null {
   const pos = geo.getAttribute("position") as BufferAttribute | undefined;
   if (!pos || cut.length === 0 || geo.groups.length > 0 || Object.keys(geo.morphAttributes).length > 0) return null;
   const names = Object.keys(geo.attributes);
@@ -176,8 +196,8 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
   const triCount = Math.floor((index ? index.count : pos.count) / 3);
   const corner = (t: number, k: number): number => (index ? index.getX(t * 3 + k) : t * 3 + k);
   const inCut = (x: number, z: number): boolean => cut.some((r) => inRect(r, x, z));
-  // strictly inside: every point around it is inside too (a corner on the outline, or on its notch, is not)
-  const D = 1e-3;
+  // strictly inside: every point around it is inside too (a corner on the outline, or on its notch, is not; nor one ON_LINE off it)
+  const D = ON_LINE + 5e-4;
   const strictlyIn = (x: number, z: number): boolean =>
     inCut(x + D, z) && inCut(x - D, z) && inCut(x, z + D) && inCut(x, z - D) && inCut(x + D, z + D) && inCut(x + D, z - D) && inCut(x - D, z + D) && inCut(x - D, z - D);
   // world positions, the new corners appended (a new corner: its edge's two ends and where along it)
@@ -242,6 +262,10 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
     return x1 > r.minX + ON_LINE && x0 < r.maxX - ON_LINE && z1 > r.minZ + ON_LINE && z0 < r.maxZ - ON_LINE;
   };
   const keep: number[] = [];
+  // the pieces of the triangles near the outline that stay outside it: the only ones that can share a corner or an edge with the inside
+  // (a triangle not near it has every corner outside the holes, off their outline too). The passes below walk these, never the whole lawn
+  // (review 2026-12-04: string keys over all 18k triangles of the lawn took ~400 ms on a desktop, every time the patch ran)
+  const keepNear: number[] = [];
   const inner: number[] = [];
   let clipped = 0;
   for (let t = 0; t < triCount; t++) {
@@ -284,53 +308,98 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
         cx += xs[i]!;
         cz += zs[i]!;
       }
-      const into = inCut(cx / p.length, cz / p.length) ? inner : keep;
-      for (let k = 1; k + 1 < p.length; k++) into.push(p[0]!, p[k]!, p[k + 1]!);
+      const inside = inCut(cx / p.length, cz / p.length);
+      for (let k = 1; k + 1 < p.length; k++) {
+        if (inside) inner.push(p[0]!, p[k]!, p[k + 1]!);
+        else {
+          keep.push(p[0]!, p[k]!, p[k + 1]!);
+          keepNear.push(p[0]!, p[k]!, p[k + 1]!);
+        }
+      }
     }
   }
   // the corners that may sink: strictly inside the outline and in no triangle that is not (never one an outside piece shares). Keyed by
   // position, not index: the lawn splits a corner into copies (its light map's seams), and every copy must sink the same (review
   // 2026-12-04: copies sinking 0.5 m and 4 m opened cracks along the shared edge)
-  const at = (i: number): string => `${Math.round(xs[i]! * 1e4)},${Math.round(ys[i]! * 1e4)},${Math.round(zs[i]! * 1e4)}`;
-  const fixed = new Set(keep.map(at));
-  const need = new Map<string, number>();
-  const cap = new Map<string, number>();
+  // one number per position (a weld: the first corner seen there), asked only of the corners near the outline
+  const welded = new Map<string, number>();
+  const repOf: number[] = [];
+  const at = (i: number): number => {
+    const r = repOf[i];
+    if (r !== undefined) return r;
+    const k = `${Math.round(xs[i]! * 1e4)},${Math.round(ys[i]! * 1e4)},${Math.round(zs[i]! * 1e4)}`;
+    let w = welded.get(k);
+    if (w === undefined) {
+      w = welded.size;
+      welded.set(k, w);
+    }
+    repOf[i] = w;
+    return w;
+  };
+  const fixed = new Set<number>();
+  for (const i of keepNear) fixed.add(at(i));
+  const need = new Map<number, number>();
+  const cap = new Map<number, number>();
+  // the lake's lawn under each inside piece's samples, asked once (the drop below asks the same points; +Infinity: not covered; NaN: not asked)
+  const S = SINK_SAMPLES.length;
+  const under = new Float64Array((inner.length / 3) * S).fill(NaN);
+  const lawnAt = (t: number, s: number): number => {
+    let h = under[(t / 3) * S + s]!;
+    if (Number.isNaN(h)) {
+      const a = inner[t]!, b = inner[t + 1]!, c = inner[t + 2]!;
+      const [u, w] = SINK_SAMPLES[s]!;
+      const wa = 1 - u - w;
+      h = top(wa * xs[a]! + u * xs[b]! + w * xs[c]!, wa * zs[a]! + u * zs[b]! + w * zs[c]!) ?? Infinity;
+      under[(t / 3) * S + s] = h;
+    }
+    return h;
+  };
   const tri = [0, 0, 0];
+  const rep = [0, 0, 0];
   const ins = [false, false, false];
   const wts = [0, 0, 0];
+  const needT = [0, 0, 0];
+  const capT = [0, 0, 0];
   for (let t = 0; t < inner.length; t += 3) {
     let any = false;
     for (let k = 0; k < 3; k++) {
       tri[k] = inner[t + k]!;
-      ins[k] = !fixed.has(at(tri[k]!)) && strictlyIn(xs[tri[k]!]!, zs[tri[k]!]!);
+      rep[k] = at(tri[k]!);
+      ins[k] = !fixed.has(rep[k]!) && strictlyIn(xs[tri[k]!]!, zs[tri[k]!]!);
       any ||= ins[k]!;
+      needT[k] = -Infinity;
+      capT[k] = Infinity;
     }
     if (!any) continue;
-    for (const [u, w] of SINK_SAMPLES) {
+    for (let s = 0; s < S; s++) {
+      const [u, w] = SINK_SAMPLES[s]!;
       wts[0] = 1 - u - w;
       wts[1] = u;
       wts[2] = w;
       let wIn = 0;
       for (let k = 0; k < 3; k++) if (ins[k]) wIn += wts[k]!;
       if (wIn <= 0) continue;
-      let x = 0, y = 0, z = 0;
-      for (let k = 0; k < 3; k++) {
-        x += wts[k]! * xs[tri[k]!]!;
-        y += wts[k]! * ys[tri[k]!]!;
-        z += wts[k]! * zs[tri[k]!]!;
-      }
-      const h = top(x, z);
-      if (h === null) {
+      const h = lawnAt(t, s);
+      if (h === Infinity) {
         // the lake's lawn does not cover this point: it may not visibly move
-        for (let k = 0; k < 3; k++) if (ins[k]) cap.set(at(tri[k]!), Math.min(cap.get(at(tri[k]!)) ?? Infinity, SEAM_UNCOVERED_MOVE / wIn));
+        for (let k = 0; k < 3; k++) if (ins[k]) capT[k] = Math.min(capT[k]!, SEAM_UNCOVERED_MOVE / wIn);
         continue;
       }
+      const y = wts[0] * ys[tri[0]!]! + wts[1] * ys[tri[1]!]! + wts[2] * ys[tri[2]!]!;
       const rise = y - h + SINK_CLEAR;
-      if (rise > 0) for (let k = 0; k < 3; k++) if (ins[k]) need.set(at(tri[k]!), Math.max(need.get(at(tri[k]!)) ?? 0, Math.min(rise / wIn, SINK_MAX)));
+      if (rise > 0) for (let k = 0; k < 3; k++) if (ins[k]) needT[k] = Math.max(needT[k]!, Math.min(rise / wIn, SINK_MAX));
+    }
+    for (let k = 0; k < 3; k++) {
+      if (!ins[k]) continue;
+      if (needT[k]! > -Infinity) need.set(rep[k]!, Math.max(need.get(rep[k]!) ?? 0, needT[k]!));
+      if (capT[k]! < Infinity) cap.set(rep[k]!, Math.min(cap.get(rep[k]!) ?? Infinity, capT[k]!));
     }
   }
+  // every corner at a sinking position sinks, drawn or not (only one strictly inside the outline can be at one; the trim's left-overs
+  // there are copies too)
   const sink = new Map<number, number>();
   for (let i = 0; i < xs.length; i++) {
+    if (!strictlyIn(xs[i]!, zs[i]!)) continue;
     const k = at(i);
     const d = need.get(k);
     if (d === undefined) continue;
@@ -339,24 +408,33 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
   }
   // an inside piece still standing over the lake's lawn once sunk goes: it hangs from a corner ON the outline where the village stands
   // far over the lake ground (the bank at x 112 is 3 m high, the lake's ground 0.8 m: its east face was a slanted sheet over the lake);
-  // the apron below closes that step instead
+  // the apron below closes that step instead. So does one the lake's lawn covers all over that still reaches up near it (review
+  // 2026-12-04: pieces hanging from the outline, or held up by a corner over the lake's path, lay 0-2 cm over the lake's lawn on 5.7 m²:
+  // two lawns in the same pixels flicker); with the lake's lawn under every point of it, nothing shows through where it was
   const after = (i: number): number => ys[i]! - (sink.get(i) ?? 0);
   const drawn: number[] = [...keep];
+  const drawnNear: number[] = [...keepNear];
+  const innerDrawn: number[] = [];
   let dropped = 0;
   for (let t = 0; t < inner.length; t += 3) {
-    let stands = false;
-    for (const [u, w] of SINK_SAMPLES) {
-      const a = inner[t]!, b = inner[t + 1]!, c = inner[t + 2]!;
-      const wa = 1 - u - w;
-      const x = wa * xs[a]! + u * xs[b]! + w * xs[c]!, z = wa * zs[a]! + u * zs[b]! + w * zs[c]!;
-      const h = top(x, z);
-      if (h !== null && wa * after(a) + u * after(b) + w * after(c) > h + SEAM_STANDS) {
+    let stands = false, covered = true, close = false;
+    const a = inner[t]!, b = inner[t + 1]!, c = inner[t + 2]!;
+    const ya = after(a), yb = after(b), yc = after(c);
+    for (let s = 0; s < S; s++) {
+      const [u, w] = SINK_SAMPLES[s]!;
+      const y = (1 - u - w) * ya + u * yb + w * yc, h = lawnAt(t, s);
+      if (h === Infinity) covered = false;
+      else if (y > h + SEAM_STANDS) {
         stands = true;
         break;
-      }
+      } else if (y > h - SEAM_UNDER) close = true;
     }
-    if (stands) dropped++;
-    else drawn.push(inner[t]!, inner[t + 1]!, inner[t + 2]!);
+    if (stands || (covered && close)) dropped++;
+    else {
+      drawn.push(inner[t]!, inner[t + 1]!, inner[t + 2]!);
+      drawnNear.push(inner[t]!, inner[t + 1]!, inner[t + 2]!);
+      innerDrawn.push(inner[t]!, inner[t + 1]!, inner[t + 2]!);
+    }
   }
   // the apron: where the lawn's edge lies ON the outline over the lake's lawn (nothing of it continues inside: the bank's ends at the
   // north-west and south-west corners, up to 2.5 m over the lake ground), a strip from that edge down into the lake meadow until it is
@@ -370,8 +448,15 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
   // the apron's corners (from count0 on): each its attributes' source, an edge's two ends and where along it
   const extra: Array<readonly [number, number, number]> = [];
   const apron: number[] = [];
+  // the apron's rings (its corners down in the meadow, not on the lawn's edge), and each one's place in its run (the copies of a run either
+  // side of a seam share it)
+  const rings: number[] = [];
+  const ringPlace = new Map<number, string>();
   {
-    // the village lawn's own height near the outline (its original triangles, before any cut or sink): the highest over a point
+    // the village lawn's own height near the outline (its triangles as the trim left them, before any cut or sink): the highest over a
+    // point. Not the triangles the trim took (wholly inside the outline): following those, the bank's end turned into the village's own
+    // steep east face and the lake's ground beside it, in bands and patches (judged on screen, 2026-12-05); the lake's plants its hipped
+    // end closes over stand on it instead (lakeLift.ts)
     const raw = new Map<number, number[]>();
     const bucket = (x: number, z: number): number => Math.floor(x / RAW_CELL) * 100003 + Math.floor(z / RAW_CELL);
     for (let t = 0; t < triCount; t++) {
@@ -404,14 +489,15 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
       }
       return best;
     };
-    const edges = new Map<string, number>();
-    const ek = (a: number, b: number): string => {
+    // the drawn edges near the outline (an edge on it is only ever shared by triangles near it), keyed by their ends' welds
+    const edges = new Map<number, number>();
+    const ek = (a: number, b: number): number => {
       const p = at(a), q = at(b);
-      return p < q ? `${p}|${q}` : `${q}|${p}`;
+      return p < q ? p * 4194304 + q : q * 4194304 + p;
     };
-    for (let t = 0; t < drawn.length; t += 3)
+    for (let t = 0; t < drawnNear.length; t += 3)
       for (let k = 0; k < 3; k++) {
-        const e = ek(drawn[t + k]!, drawn[t + ((k + 1) % 3)]!);
+        const e = ek(drawnNear[t + k]!, drawnNear[t + ((k + 1) % 3)]!);
         edges.set(e, (edges.get(e) ?? 0) + 1);
       }
     // a point along an edge (its ends as they are), one corner per position
@@ -460,15 +546,18 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
       else meetCells.set(key, [g]);
       return meets[g]!.list;
     };
-    for (let t = 0; t < drawn.length; t += 3)
+    for (let t = 0; t < drawnNear.length; t += 3)
       for (let k = 0; k < 3; k++) {
-        const a = drawn[t + k]!, b = drawn[t + ((k + 1) % 3)]!;
+        const a = drawnNear[t + k]!, b = drawnNear[t + ((k + 1) % 3)]!;
         if (edges.get(ek(a, b)) !== 1) continue;
         const ex = xs[b]! - xs[a]!, ez = zs[b]! - zs[a]!;
         const el = Math.hypot(ex, ez);
         if (el < APRON_TINY) continue;
-        const alongZ = Math.abs(ex) < ON_LINE, alongX = Math.abs(ez) < ON_LINE;
-        if (!alongZ && !alongX) continue;
+        // along one of the outline's lines: both ends on it (within ON_LINE: the cut leaves a corner that close where it is)
+        const lineX = Math.abs(ez) > Math.abs(ex) ? xLines.find((v) => Math.abs(xs[a]! - v) <= ON_LINE && Math.abs(xs[b]! - v) <= ON_LINE) : undefined;
+        const lineZ = Math.abs(ex) > Math.abs(ez) ? zLines.find((v) => Math.abs(zs[a]! - v) <= ON_LINE && Math.abs(zs[b]! - v) <= ON_LINE) : undefined;
+        if (lineX === undefined && lineZ === undefined) continue;
+        const alongZ = lineX !== undefined;
         const ts = [0, 1];
         for (const v of alongZ ? zLines : xLines) {
           const u = (v - (alongZ ? zs[a]! : xs[a]!)) / (alongZ ? ez : ex);
@@ -478,10 +567,10 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
         for (let j = 0; j + 1 < ts.length; j++) {
           const t0 = ts[j]!, t1 = ts[j + 1]!;
           if ((t1 - t0) * el < APRON_TINY) continue;
-          const mx = xs[a]! + ((t0 + t1) / 2) * ex, mz = zs[a]! + ((t0 + t1) / 2) * ez;
+          // its middle on the line, and into the lake ground: the side of the line strictly inside the outline
+          const mx = lineX ?? xs[a]! + ((t0 + t1) / 2) * ex, mz = lineZ ?? zs[a]! + ((t0 + t1) / 2) * ez;
           if (!onOutline(mx, mz)) continue;
-          // into the lake ground: the side of the edge strictly inside the outline
-          let nx = ez / el, nz = -ex / el;
+          let nx = alongZ ? 1 : 0, nz = alongZ ? 0 : 1;
           if (!strictlyIn(mx + nx * 0.01, mz + nz * 0.01)) {
             nx = -nx;
             nz = -nz;
@@ -506,13 +595,17 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
           }
         }
       }
-    // the run down from a top corner in a direction (one per corner and direction: the strips either side of it share it): as far as
+    // the run down from a top corner in a direction (one per corner and direction: the strips either side of it share it; `src`: the
+    // corner whose attributes its rings take, by default its own. Two copies of a corner (the lawn splits its corners at its light map's
+    // seams) each get their own run, in the same place: one run shared by both drew the light map's atlas between its charts across the
+    // strip, in fine bands (review 2026-12-05: the south-west bank's end, x 112, z -69.5)): as far as
     // APRON_SLOPE takes the step there under the lake's lawn (at most APRON_MAX, never past the outline); its rings never over the line
     // at APRON_SLOPE nor the village's own ground (the bank's east face: the run is that face), and just under the lake's lawn where they
     // meet it
     const runs = new Map<string, number[]>();
-    const runOf = (i: number, dx: number, dz: number): number[] => {
-      const key = `${flat(i)}|${Math.round(dx * 1e3)},${Math.round(dz * 1e3)}`;
+    const runOf = (i: number, dx: number, dz: number, src = i): number[] => {
+      const place = `${flat(i)}|${Math.round(dx * 1e3)},${Math.round(dz * 1e3)}`;
+      const key = `${place}|${src}`;
       const had = runs.get(key);
       if (had) return had;
       const y0 = after(i);
@@ -530,10 +623,12 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
         let y = Math.min(y0 - APRON_SLOPE * r, rawTop(x, z) ?? Infinity);
         if (h !== null && (y <= h + APRON_MEETS || k === APRON_RINGS)) y = Math.min(y, h - SINK_CLEAR);
         ring.push(xs.length);
+        rings.push(xs.length);
+        ringPlace.set(xs.length, `${place}#${k}`);
         xs.push(x);
         ys.push(y);
         zs.push(z);
-        extra.push(sourceOf(i));
+        extra.push(sourceOf(src));
       }
       runs.set(key, ring);
       return ring;
@@ -569,14 +664,26 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
           const phi = Math.acos(cos);
           if (phi < 1e-3 || Math.PI - phi < 1e-3) continue;
           const n = Math.max(1, Math.ceil(phi / APRON_FAN));
-          let prev = [A.i, ...runOf(A.i, A.nx, A.nz)];
-          for (let k = 1; k <= n; k++) {
+          // the fan's runs start at A's corner; the first half takes A's attributes, the rest B's (the two strips' corners may be copies
+          // from two charts of the light map, a millimetre apart: one fan face between them drew the atlas between the charts): at the
+          // middle run the two meet as a seam, two copies in the same place
+          const m = Math.floor(n / 2);
+          const dir = (k: number): readonly [number, number] => {
             const t = k / n;
             const wa = Math.sin((1 - t) * phi) / Math.sin(phi), wb = Math.sin(t * phi) / Math.sin(phi);
             const dx = wa * A.nx + wb * B.nx, dz = wa * A.nz + wb * B.nz;
             const l = Math.hypot(dx, dz);
+            return [dx / l, dz / l];
+          };
+          let prev = [A.i, ...runOf(A.i, A.nx, A.nz)];
+          for (let k = 1; k <= n; k++) {
+            if (k === m + 1) {
+              const [dx, dz] = m === 0 ? [A.nx, A.nz] : dir(m);
+              prev = [B.i, ...runOf(A.i, dx, dz, B.i)];
+            }
+            const [dx, dz] = dir(k);
             // the last is the other strip's own run (its corner may sit a millimetre off this one's)
-            const next = k === n ? [B.i, ...runOf(B.i, B.nx, B.nz)] : [A.i, ...runOf(A.i, dx / l, dz / l)];
+            const next = k === n ? [B.i, ...runOf(B.i, B.nx, B.nz)] : k > m ? [B.i, ...runOf(A.i, dx, dz, B.i)] : [A.i, ...runOf(A.i, dx, dz)];
             between(prev, next);
             prev = next;
           }
@@ -588,6 +695,38 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
   // the copy: every attribute with the new corners (interpolated along their edge: the pieces draw what their triangle drew) and the
   // apron's (its edge point's, the foot its top corner's)
   const count = xs.length;
+  const slope = new Map<number, [number, number, number]>();
+  // (the copies of a ring either side of a seam sum the faces of both: one normal)
+  const byPlace = new Map<string, [number, number, number]>();
+  for (const i of rings) {
+    const k = ringPlace.get(i)!;
+    const s = byPlace.get(k) ?? [0, 0, 0];
+    byPlace.set(k, s);
+    slope.set(i, s);
+  }
+  for (let t = 0; t < apron.length; t += 3) {
+    const a = apron[t]!, b = apron[t + 1]!, c = apron[t + 2]!;
+    const ux = xs[b]! - xs[a]!, uy = after(b) - after(a), uz = zs[b]! - zs[a]!;
+    const vx = xs[c]! - xs[a]!, vy = after(c) - after(a), vz = zs[c]! - zs[a]!;
+    // (twice the face's area long: the bigger faces count for more)
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    for (const i of [a, b, c]) {
+      const s = slope.get(i);
+      if (s) {
+        s[0] += nx;
+        s[1] += ny;
+        s[2] += nz;
+      }
+    }
+  }
+  for (const [i, s] of slope) {
+    const l = Math.hypot(s[0], s[1], s[2]);
+    if (l < 1e-12) {
+      slope.delete(i);
+      continue;
+    }
+    slope.set(i, [s[0] / l, s[1] / l, s[2] / l]);
+  }
   const out = new BufferGeometry();
   sources.forEach((src, n) => {
     const size = src.itemSize;
@@ -602,6 +741,9 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
       const i = count0 + e;
       for (let k = 0; k < size; k++) arr[i * size + k] = arr[p * size + k]! + t * (arr[q * size + k]! - arr[p * size + k]!);
     });
+    // a ring's normal is its slope's (its faces' round it, by area), not the edge's it runs down from: the lawn's lighting and its steep
+    // ground's side projection (groundNormals.ts) see the apron as the slope it is (review 2026-12-04)
+    if (names[n] === "normal" && size === 3) for (const [i, v] of slope) arr.set(v, i * 3);
     const attr = new BufferAttribute(arr, size, src.normalized);
     attr.name = src.name;
     out.setAttribute(names[n]!, attr);
@@ -610,10 +752,17 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
   for (let i = pos.count; i < count; i++) p.setXYZ(i, xs[i]! - tx, ys[i]! - ty, zs[i]! - tz);
   for (const [i, d] of sink) p.setY(i, ys[i]! - d - ty);
   const all = [...drawn, ...apron];
+  const within = [...innerDrawn, ...apron];
+  const cover = new Float32Array(within.length * 3);
+  within.forEach((i, k) => {
+    cover[k * 3] = xs[i]!;
+    cover[k * 3 + 1] = after(i);
+    cover[k * 3 + 2] = zs[i]!;
+  });
   out.setIndex(count > 65535 ? new Uint32BufferAttribute(all, 1) : new Uint16BufferAttribute(all, 1));
   out.computeBoundingBox();
   out.computeBoundingSphere();
-  return { geometry: out, clipped, sunk: sink.size, dropped, apron: apron.length / 3 };
+  return { geometry: out, clipped, sunk: sink.size, dropped, apron: apron.length / 3, cover };
 }
 
 /** Patch a clone of the village model. Safe to call again on the same clone (the second call finds nothing to take out). */
@@ -621,6 +770,7 @@ export function patchVillage(root: Object3D, seam: LakeSeam = DEFAULT_SEAM): Vil
   holes = seam.holes;
   const stats: PatchStats = { meshes: 0, trianglesRemoved: 0, instancesRemoved: 0 };
   const undo: Array<() => void> = [];
+  const covers: Float32Array[] = [];
   root.updateWorldMatrix(true, true);
   root.traverse((o) => {
     const mesh = o as Mesh;
@@ -661,6 +811,7 @@ export function patchVillage(root: Object3D, seam: LakeSeam = DEFAULT_SEAM): Vil
     // over it (the trimmed copy, never drawn, is let go)
     const seamed = seams ? sinkUnderLake(t?.geometry ?? geo, e[12], e[13], e[14], seam.lawnTop!, seam.holes) : null;
     if (!t && !seamed) return;
+    if (seamed && seamed.cover.length > 0) covers.push(seamed.cover);
     const next = seamed?.geometry ?? t!.geometry;
     mesh.geometry = next;
     stats.meshes++;
@@ -670,8 +821,19 @@ export function patchVillage(root: Object3D, seam: LakeSeam = DEFAULT_SEAM): Vil
       next.dispose();
     });
   });
+  let cover: LawnTop | undefined;
+  if (covers.length > 0) {
+    const all = new Float32Array(covers.reduce((n, c) => n + c.length, 0));
+    let at = 0;
+    for (const c of covers) {
+      all.set(c, at);
+      at += c.length;
+    }
+    cover = topOfTriangles(all);
+  }
   return {
     stats,
+    cover,
     restore() {
       for (const u of undo.reverse()) u();
       undo.length = 0;

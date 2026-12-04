@@ -342,6 +342,76 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     m2.dispose();
   });
 
+  it("maps nobody wears or holds any more are let go: a load the gone village asked for, the park's own after a quality change", async () => {
+    // review 2026-12-04: (a) the village gone (into the park) while its 2K load is on the way: the maps stayed in the caches for good
+    vi.resetModules();
+    const L = await import("./lawn");
+    const m = new MeshBasicMaterial({ map: new Texture() });
+    L.bindLawnMaterial(m, LAWN.fallbackTileM);
+    const low = (await L.ensureLawn(gl, "1k"))!;
+    const freed: string[] = [];
+    low.albedo.addEventListener("dispose", () => freed.push("1k albedo"));
+    const late = L.ensureLawn(gl, "2k");
+    L.forgetLawnWish("2k");
+    const disposed = vi.spyOn(Texture.prototype, "dispose");
+    const stray = (await late)!;
+    expect(m.map).toBe(low.albedo);
+    // freed as they came, and the caches let go: the next ask fetches again
+    expect(disposed.mock.contexts).toContain(stray.albedo);
+    expect(disposed.mock.contexts).toContain(stray.normal);
+    disposed.mockRestore();
+    loaded.length = 0;
+    const again = (await L.loadLawnMaps(gl, "2k"))!;
+    expect(again).not.toBe(stray);
+    expect(loaded.some((u) => u.includes("/2k/grass_albedo"))).toBe(true);
+    expect(freed).toEqual([]); // the lawns' own stay
+    // ...unless the park asked for the same load meanwhile: it holds them for its visit, and its let-go frees them
+    vi.resetModules();
+    const P = await import("./lawn");
+    const m2 = new MeshBasicMaterial({ map: new Texture() });
+    P.bindLawnMaterial(m2, LAWN.fallbackTileM);
+    await P.ensureLawn(gl, "1k");
+    const late2 = P.ensureLawn(gl, "2k");
+    const park = P.loadLawnMaps(gl, "2k");
+    P.forgetLawnWish("2k");
+    const parks = (await late2)!;
+    expect(await park).toBe(parks);
+    const parkFreed: string[] = [];
+    parks.albedo.addEventListener("dispose", () => parkFreed.push("2k albedo"));
+    parks.normal!.addEventListener("dispose", () => parkFreed.push("2k normal"));
+    expect(P.loadLawnMaps(gl, "2k")).toBe(park); // still cached: the park's render finds them, no second fetch
+    const letGo = P.holdLawnMaps(parks);
+    expect(parkFreed).toEqual([]);
+    letGo();
+    expect(parkFreed.sort()).toEqual(["2k albedo", "2k normal"]);
+    // (b) the park's own maps after a quality change there (the village on 1K): never the lawns', freed at the let-go (7 MB of GPU)
+    const own = (await P.loadLawnMaps(gl, "2k"))!;
+    const ownFreed: string[] = [];
+    own.albedo.addEventListener("dispose", () => ownFreed.push("2k albedo"));
+    const letGoOwn = P.holdLawnMaps(own);
+    letGoOwn();
+    expect(ownFreed).toEqual(["2k albedo"]);
+    // the lawns' own maps are never freed by a let-go, nor maps the village is about to put on
+    const worn = (await P.loadLawnMaps(gl, "1k"))!;
+    const wornFreed: string[] = [];
+    worn.albedo.addEventListener("dispose", () => wornFreed.push("1k albedo"));
+    P.holdLawnMaps(worn)();
+    expect(wornFreed).toEqual([]);
+    expect(m2.map).toBe(worn.albedo);
+    const coming = P.ensureLawn(gl, "2k");
+    const next = (await P.loadLawnMaps(gl, "2k"))!;
+    const nextFreed: string[] = [];
+    next.albedo.addEventListener("dispose", () => nextFreed.push("2k albedo"));
+    P.holdLawnMaps(next)();
+    expect(nextFreed).toEqual([]);
+    expect((await coming)!).toBe(next);
+    expect(m2.map).toBe(next.albedo);
+    L._activateLawnForTests(null);
+    P._activateLawnForTests(null);
+    m.dispose();
+    m2.dispose();
+  });
+
   it("the light tier's lawn (phones): its own defines and program key; a switch recompiles every bound lawn, once", () => {
     const m = lawn();
     bindLawnMaterial(m, LAWN.fallbackTileM);

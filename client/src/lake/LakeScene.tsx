@@ -43,6 +43,7 @@ import { LakeSigns } from "./LakeSigns";
 import { LakeShopInterior } from "./LakeShopInterior";
 import { LakeShore } from "./LakeShore";
 import { floraOld, installLakeFlora, runLakeFloraSteps } from "./lakeFlora";
+import { liftInstances } from "./lakeLift";
 import { CAST_S, floatPose, scatter, tugIndex, type FloatPose, type Pt } from "./lakeFloat";
 import { elapsedSince, forEachAngler, selfId } from "./lakeNet";
 import { FISH_PHASE, type FishView } from "./lakeProtocol";
@@ -192,6 +193,25 @@ function LakeDressedView({ dressed, tier, pose, structs, tex }: { dressed: LakeD
     };
   }, [dressed, tier]);
   useFrame(({ camera }) => flora?.update(camera.position));
+  // the trees and plants the village lawn buries where it closes the bank's ends stand on it (lakeLift.ts): the file's own (its shrubs; its
+  // trees until the new ones are in) and the new ones
+  const cover = useLakeStore((s) => s.cover);
+  useEffect(() => {
+    if (!cover) return;
+    const own: InstancedMesh[] = [];
+    const walk = (o: Object3D): void => {
+      if (o.name === "lake_flora") return;
+      if ((o as InstancedMesh).isInstancedMesh) own.push(o as InstancedMesh);
+      for (const c of o.children) walk(c);
+    };
+    walk(dressed.terrain);
+    return liftInstances(own, cover);
+  }, [cover, dressed]);
+  useEffect(() => {
+    if (!flora) return;
+    flora.lift(cover);
+    return () => flora.lift(null);
+  }, [cover, flora]);
   const look = useMemo<LakeWaterLook>(
     () => ({ reflDay: reflDay!, reflNight: reflNight!, lightmap: lmDay!, lightmapNight: lmNight!, lamps: dressed.lampHeads.map((p) => ({ x: p.x, z: p.z })) }),
     [reflDay, reflNight, lmDay, lmNight, dressed],

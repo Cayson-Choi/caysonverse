@@ -19,6 +19,8 @@ import { vegMaterial } from "../village/veg/vegMaterial";
 import { floraOld } from "../village/veg/vegMode";
 import { hashUnit } from "../village/veg/vegRandom";
 import type { VillageTier } from "../village/villageModelPrep";
+import { liftedBase } from "./lakeLift";
+import type { LawnTop } from "./lakeModelPrep";
 
 /**
  * The lake's trees, reeds and grass (owner audit 2026-11-18: "stick trunks with the crowns floating on top", "white/grey stick cards").
@@ -67,6 +69,11 @@ export interface LakeFlora {
   finish(): void;
   /** Choose each tree's level for the camera's place (cheap; moves only when the camera has moved). */
   update(camera: Vector3): void;
+  /**
+   * Stand the trees and plants the village lawn buries (where it closes the bank's ends: lakeVillagePatch.ts's cover) on it, now and as
+   * the steps build them (lakeLift.ts); null puts them back on their own places.
+   */
+  lift(cover: LawnTop | null): void;
   stats: LakeFloraStats;
   dispose(): void;
 }
@@ -77,6 +84,8 @@ interface Group3 {
   /** The instances: world matrices (16 floats each) and their centres (x, y, z) for the distance test. */
   mats: Float32Array;
   centres: Float32Array;
+  /** Each instance's own height (world y of its base), before any lift. */
+  baseY: Float32Array;
   n: number;
   /** 0 near / 1 far, per instance. */
   level: Uint8Array;
@@ -241,6 +250,29 @@ export function installLakeFlora(root: Object3D, tier: VillageTier): LakeFlora |
 
   const groups: Group3[] = [];
   const steps: Array<() => void> = [];
+  // the village lawn the trees and plants stand on where it buries them (lift())
+  let cover: LawnTop | null = null;
+  const plantSrc: Array<{ mesh: InstancedMesh; list: Matrix4[] }> = [];
+  const lifted = new Matrix4();
+  const liftGroup = (g: Group3): void => {
+    for (let i = 0; i < g.n; i++) {
+      const y = cover ? liftedBase(cover, g.mats[i * 16 + 12]!, g.baseY[i]!, g.mats[i * 16 + 14]!) : g.baseY[i]!;
+      g.mats[i * 16 + 13] = y;
+      g.centres[i * 3 + 1] = y;
+    }
+  };
+  const liftPlants = (mesh: InstancedMesh, list: Matrix4[]): void => {
+    if (!cover && !mesh.userData.lifted) return;
+    list.forEach((m, i) => {
+      lifted.copy(m);
+      const e = lifted.elements;
+      if (cover) e[13] = liftedBase(cover, e[12], e[13], e[14]);
+      mesh.setMatrixAt(i, lifted);
+    });
+    mesh.userData.lifted = cover !== null;
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  };
   const stats: LakeFloraStats = { trees: plans.filter((x) => x.species !== "willow").length, willows: plans.filter((x) => x.species === "willow").length, plants: 0, hidden, nearTris: 0, farTris: 0 };
   for (const [key, list] of byKey) {
     const first = list[0]!;
@@ -271,6 +303,7 @@ export function installLakeFlora(root: Object3D, tier: VillageTier): LakeFlora |
     const g3: Group3 = {
       mats: new Float32Array(n * 16),
       centres: new Float32Array(n * 3),
+      baseY: new Float32Array(n),
       n,
       level: new Uint8Array(n).fill(2),
       near: { bark: makeInstanced(near.bark, bm, n, `lake_${key}_bark`, sphere), leaves: makeInstanced(near.leaves, lm, n, `lake_${key}_leaves`, sphere) },
@@ -282,7 +315,9 @@ export function installLakeFlora(root: Object3D, tier: VillageTier): LakeFlora |
       g3.centres[i * 3] = p.x;
       g3.centres[i * 3 + 1] = p.y;
       g3.centres[i * 3 + 2] = p.z;
+      g3.baseY[i] = g3.mats[i * 16 + 13]!;
     });
+    liftGroup(g3);
     for (const part of [g3.near!, g3.far!]) {
       group.add(part.bark, part.leaves);
       part.bark.visible = part.leaves.visible = false;
@@ -314,6 +349,8 @@ export function installLakeFlora(root: Object3D, tier: VillageTier): LakeFlora |
       mesh.visible = false; // shown by finish(), with the trees
       group.add(mesh);
       plantMeshes.push(mesh);
+      plantSrc.push({ mesh, list });
+      liftPlants(mesh, list);
       stats.plants += list.length;
     });
   }
@@ -373,6 +410,12 @@ export function installLakeFlora(root: Object3D, tier: VillageTier): LakeFlora |
     group,
     update,
     steps,
+    lift(c) {
+      cover = c;
+      for (const g of groups) liftGroup(g);
+      for (const { mesh, list } of plantSrc) liftPlants(mesh, list);
+      last.set(1e9, 0, 0); // the next update() copies the trees' new places
+    },
     finish() {
       for (const im of toHide) im.visible = false;
       for (const m of plantMeshes) m.visible = true;

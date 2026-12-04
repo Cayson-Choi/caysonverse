@@ -399,7 +399,7 @@ function loadMap(gl: WebGLRenderer, tier: PbrTier, kind: "albedo" | "normal"): P
   return p;
 }
 
-type Tracked<T> = Promise<T> & { status?: "pending" | "fulfilled"; value?: T };
+type Tracked<T> = Promise<T> & { status?: "pending" | "fulfilled"; value?: T; shared?: boolean };
 const tiers = new Map<PbrTier, Tracked<LawnMaps | null>>();
 /**
  * The lawn's maps for a tier (rich: the 2K albedo and the 1K normal; light: the 1K albedo alone). Null when they could not be loaded. The
@@ -409,6 +409,13 @@ const tiers = new Map<PbrTier, Tracked<LawnMaps | null>>();
  * `retryFailedLawnMaps` (the village's ensureLawn, the park's mount).
  */
 export function loadLawnMaps(gl: WebGLRenderer, tier: PbrTier): Promise<LawnMaps | null> {
+  const p = lawnMapsFor(gl, tier);
+  // asked for by a lawn of its own (케이슨랜드's): a load the gone village no longer wants is that lawn's to let go (holdLawnMaps)
+  p.shared = true;
+  return p;
+}
+
+function lawnMapsFor(gl: WebGLRenderer, tier: PbrTier): Tracked<LawnMaps | null> {
   let p = tiers.get(tier);
   if (!p) {
     const made: Tracked<LawnMaps | null> = Promise.all([loadMap(gl, tier, "albedo"), lawnHasRelief(tier) ? loadMap(gl, tier, "normal") : null])
@@ -545,7 +552,8 @@ const retired = new Set<LawnMaps>();
 /**
  * Hold a tier's maps while a material of its own draws them (ParkWorld's lawn, for the visit); the returned function lets go (once). A
  * quality switch meanwhile keeps them (review 2026-12-04: the village's late 2K switch freed the 1K albedo the park was drawing, and
- * the park suspended and fetched it again); the last holder's let-go frees them if the lawns wear another tier's by then.
+ * the park suspended and fetched it again); the last holder's let-go frees them unless the lawns wear them by then or the village is
+ * about to put them on.
  */
 export function holdLawnMaps(maps: LawnMaps): () => void {
   holders.set(maps, (holders.get(maps) ?? 0) + 1);
@@ -559,7 +567,10 @@ export function holdLawnMaps(maps: LawnMaps): () => void {
       return;
     }
     holders.delete(maps);
-    if (retired.delete(maps) && maps !== active) free(maps, active);
+    // freed unless the lawns wear them or the village is about to put them on: retired by a switch, or never the lawns' (a quality change
+    // in the park: its own 2K maps, review 2026-12-04: 7 MB left on the GPU)
+    const wasRetired = retired.delete(maps);
+    if (maps !== active && (wasRetired || wanted !== maps.tier)) free(maps, active);
   };
 }
 
@@ -603,9 +614,15 @@ export function ensureLawn(gl: WebGLRenderer, tier: PbrTier): Promise<LawnMaps |
   retryFailedLawnMaps(tier);
   // the entry's reveal waits until the lawns show the maps (the fetch is tracked anyway; this covers the transcoding after it)
   const release = loadTracker.hold(`lawn@${tier}`);
-  return loadLawnMaps(gl, tier)
+  const asked = lawnMapsFor(gl, tier);
+  return asked
     .then((maps) => {
-      if (wanted !== tier) return maps;
+      if (wanted !== tier) {
+        // the village is gone (or on another tier) before they came: nobody wears them, and unless 케이슨랜드's lawn asked for them too
+        // (it holds them, and its let-go frees them) nobody will: let them go (review 2026-12-04: kept in the caches for good)
+        if (maps && !asked.shared && !holders.has(maps) && maps !== active) free(maps, active);
+        return maps;
+      }
       if (maps && active !== maps) {
         try {
           gl.initTexture(maps.albedo);

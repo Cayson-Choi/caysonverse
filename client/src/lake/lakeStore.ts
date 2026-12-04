@@ -4,7 +4,7 @@
 import { create } from "zustand";
 import { loadDex, markCoachSeen, recordCatch, saveDex, type Dex } from "./lakeDex";
 import { catchBadge, species, type BoardLine, type PersonalFishingState, type TrophyPayload } from "./lakeProtocol";
-import { DEFAULT_SEAM, type LakeSeam } from "./lakeModelPrep";
+import { DEFAULT_SEAM, type LakeSeam, type LawnTop } from "./lakeModelPrep";
 
 export interface CatchCard {
   id: number;
@@ -38,6 +38,8 @@ interface LakeStore {
   drawn: boolean;
   /** What the village patch cuts: lake.glb's seam rectangles and the ridge's footprint (the lake zone for the greybox). */
   seam: LakeSeam;
+  /** The village lawn drawn inside the lake ground's outline once patched (the bank's ends): the lake's plants it buries stand on it. */
+  cover: LawnTop | null;
   /** "오늘의 대어": the room's board (the server's memory; it empties at 04:00 Korea time). */
   board: BoardLine[];
   setPersonal(s: PersonalFishingState): void;
@@ -74,6 +76,7 @@ export const useLakeStore = create<LakeStore>((set, get) => ({
   halo: haloOn(),
   drawn: false,
   seam: DEFAULT_SEAM,
+  cover: null,
   board: [],
   setPersonal(s) {
     set({ personal: s });

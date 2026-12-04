@@ -21,7 +21,10 @@ export function LakeVillagePatch({ root }: { root: Object3D }) {
     if (!drawn) return;
     const patch = patchVillage(root, seam);
     if (import.meta.env.DEV) window.__cvLakePatch = () => patch.stats;
+    // the lake's plants this lawn buries (the bank's ends) are lifted onto it (LakeScene)
+    useLakeStore.setState({ cover: patch.cover ?? null });
     return () => {
+      useLakeStore.setState({ cover: null });
       patch.restore();
       if (import.meta.env.DEV) delete window.__cvLakePatch;
     };

@@ -210,6 +210,28 @@ describe("the village lawn at the lake ground's outline, on the real geometry", 
     for (const [x, z] of [[113.2, 49.2], [112.05, 49.4], [120.3, 49.3], [141.3, 49.3], [149, 49.5]] as const) expect(v1(x, z), `(${x}, ${z})`).not.toBeNull();
   });
 
+  it("its cover is the lawn it draws inside the outline, nothing outside: the lake stands its plants there on it (lakeLift.ts)", () => {
+    const cover = after.patch.cover!;
+    expect(cover).toBeDefined();
+    let inside = 0;
+    for (const [x, z] of grid()) {
+      const c = cover(x, z);
+      if (!inHoles(x, z)) {
+        expect(c, `(${x}, ${z})`).toBeNull();
+        continue;
+      }
+      if (c === null) continue;
+      inside++;
+      expect(c, `(${x}, ${z})`).toBeCloseTo(v1(x, z)!, 4);
+    }
+    expect(inside).toBeGreaterThan(100);
+    // the bank's south-west end closes over the meadow where the lake's forest stands (review 2026-12-04: a tree's base 1.4 m under it)
+    expect(cover(112.4, -68.4)! - lake(112.4, -68.4)!).toBeGreaterThan(1);
+    // and over its shrub at 115.4, -68.4 (the hipped end at APRON_SLOPE, 0.3 m over the lake's lawn there): the cover is what lifts it
+    // onto the lawn (lakeLift.ts); held down to the village's own ground instead, the end turned into bands and patches on screen
+    expect(cover(115.4, -68.4)! - lake(115.4, -68.4)!).toBeGreaterThan(0.2);
+  });
+
   it("every copy of a split corner sinks the same (the lawn splits corners at its light map's seams): no crack opens along their edge", () => {
     // every corner split into one copy per triangle: the worst case
     const split = geometryOf(fixture.village, true).toNonIndexed();
@@ -236,7 +258,7 @@ describe("the village lawn at the lake ground's outline, on the real geometry", 
     expect(torn).toEqual([]);
   });
 
-  it("the cut triangles' new corners carry their edge's uv and normal, and restore gives the original back", () => {
+  it("the cut triangles' new corners carry their edge's uv and normal, the apron's rings their slope's normal, and restore gives the original back", () => {
     const g = after.cell.geometry;
     expect(g).not.toBe(after.original);
     const pos = g.getAttribute("position");
@@ -246,19 +268,52 @@ describe("the village lawn at the lake ground's outline, on the real geometry", 
     expect(pos.count).toBeGreaterThan(was); // corners on the outline were added
     expect(uv.count).toBe(pos.count);
     expect(n.count).toBe(pos.count);
-    const onOutline = (x: number, z: number) => holes.some((r) => Math.abs(x - r.minX) < 1e-3 || Math.abs(x - r.maxX) < 1e-3 || Math.abs(z - r.minZ) < 1e-3 || Math.abs(z - r.maxZ) < 1e-3);
-    let rings = 0;
+    // on the outline: within the 2 mm the cut leaves a corner where it is (no sliver beside it)
+    const onOutline = (x: number, z: number) => holes.some((r) => Math.abs(x - r.minX) < 2.5e-3 || Math.abs(x - r.maxX) < 2.5e-3 || Math.abs(z - r.minZ) < 2.5e-3 || Math.abs(z - r.maxZ) < 2.5e-3);
+    // each drawn triangle's face normal at its corners (the slope the rings stand on), by place (a ring's copies either side of a seam
+    // share one normal)
+    const idx = g.index!;
+    const place = (i: number) => `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`;
+    const faces = new Map<string, Array<[number, number, number]>>();
+    for (let t = 0; t < idx.count; t += 3) {
+      const [a, b, c] = [idx.getX(t), idx.getX(t + 1), idx.getX(t + 2)];
+      const ux = pos.getX(b) - pos.getX(a), uy = pos.getY(b) - pos.getY(a), uz = pos.getZ(b) - pos.getZ(a);
+      const vx = pos.getX(c) - pos.getX(a), vy = pos.getY(c) - pos.getY(a), vz = pos.getZ(c) - pos.getZ(a);
+      const fx = uy * vz - uz * vy, fy = uz * vx - ux * vz, fz = ux * vy - uy * vx;
+      const l = Math.hypot(fx, fy, fz);
+      if (l < 1e-9) continue;
+      for (const i of [a, b, c]) if (i >= was) (faces.get(place(i)) ?? faces.set(place(i), []).get(place(i))!).push([fx / l, fy / l, fz / l]);
+    }
+    let rings = 0, tilted = 0;
     for (let i = was; i < pos.count; i++) {
-      expect(n.getY(i)).toBeCloseTo(1, 5);
-      // the point its uv is (the uv is linear in the position): a new corner on the outline (a cut's, or the apron's top along an edge)
-      // has its own; an apron ring down in the meadow, that of the edge point it runs down from (on the outline, at most 6 m off)
+      // the point its uv is (the uv is linear in the position): its own point's, or for an apron ring the edge point's it runs down from
+      // where no village lawn is under it (on the outline, at most 6 m off)
       const ex = (uv.getX(i) - 0.25) * 7, ez = (uv.getY(i) + 0.5) * 7;
-      expect(onOutline(ex, ez), `${pos.getX(i)}, ${pos.getZ(i)} from ${ex}, ${ez}`).toBe(true);
       const off = Math.hypot(ex - pos.getX(i), ez - pos.getZ(i));
-      expect(off).toBeLessThan(6.01);
-      if (off > 1e-3) rings++;
+      if (onOutline(pos.getX(i), pos.getZ(i)) && n.getY(i) > 1 - 1e-5) {
+        // a new corner on the outline (a cut's, or the apron's top along an edge): its own uv, its edge's normal (the fixture's faces up)
+        expect(off, `${pos.getX(i)}, ${pos.getZ(i)}`).toBeLessThan(1e-3);
+        expect(n.getY(i)).toBeCloseTo(1, 5);
+        continue;
+      }
+      rings++;
+      if (off > 1e-3) {
+        expect(onOutline(ex, ez), `${pos.getX(i)}, ${pos.getZ(i)} from ${ex}, ${ez}`).toBe(true);
+        expect(off).toBeLessThan(6.01);
+      }
+      // down in the meadow: a unit normal facing up, along the slope of the apron's faces round it (review 2026-12-04: the edge's
+      // straight-up normal lit the slope as flat ground)
+      expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1, 4);
+      expect(n.getY(i)).toBeGreaterThan(0.1);
+      if (n.getY(i) < 0.99) tilted++;
+      const round = faces.get(place(i)) ?? [];
+      expect(round.length, `ring ${i} drawn`).toBeGreaterThan(0);
+      // (its horizontal part points the way the faces round it fall)
+      const hx = round.reduce((v, f) => v + f[0], 0), hz = round.reduce((v, f) => v + f[2], 0);
+      if (Math.hypot(hx, hz) > 0.1 && Math.hypot(n.getX(i), n.getZ(i)) > 0.01) expect((hx * n.getX(i) + hz * n.getZ(i)) / Math.hypot(hx, hz) / Math.hypot(n.getX(i), n.getZ(i)), `ring ${i}`).toBeGreaterThan(0.7);
     }
     expect(rings).toBeGreaterThan(0);
+    expect(tilted).toBeGreaterThan(rings / 4); // the bank's ends slope (APRON_SLOPE: about 31 degrees)
     // the loader's geometry is never edited
     expect(Array.from(after.original.getAttribute("position").array.slice(0, 9))).toEqual(Array.from(Float32Array.from(fixture.village.pos.slice(0, 9), (v) => v / 1000)));
     after.patch.restore();

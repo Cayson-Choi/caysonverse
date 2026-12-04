@@ -83,7 +83,11 @@ export function lawnTopOf(meshes: readonly Mesh[]): LawnTop | undefined {
       }
   }
   if (tris.length === 0) return undefined;
-  const t = Float32Array.from(tris);
+  return topOfTriangles(Float32Array.from(tris));
+}
+
+/** The same over triangles already in world space (x, y, z of each corner: 9 numbers a triangle). */
+export function topOfTriangles(t: Float32Array): LawnTop {
   const cells = new Map<number, number[]>();
   const key = (cx: number, cz: number) => cx * 100003 + cz;
   for (let i = 0; i < t.length; i += 9) {
