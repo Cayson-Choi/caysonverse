@@ -65,6 +65,8 @@ const STREET_CASTS = (name: string): boolean => name === "M_street_metal";
 const HOUSE_CASTS = (name: string): boolean => name.startsWith("LM_") || name === "M_window" || name === "M_leaf_flora";
 /** The lot buildings' lit surfaces (L5, lots/lotsPrep.ts: every `LM_*` under the root marked `userData.cvLots`, whatever the kit names them). */
 const LOT_CASTS = (name: string): boolean => name.startsWith("LM_");
+/** The exterior dress's meshes (whatever their material). */
+const DRESS_CASTS = (): boolean => true;
 const VEG_CASTS = (name: string): boolean => name.startsWith("M_veg_") && name !== "M_veg_flowers" && name !== "M_veg_soil";
 
 /** The area the far cascade and the mask cover: the village's walk bounds and the land round them. */
@@ -357,6 +359,9 @@ export function LiveSunShadows({
       st.vegCheck = 0;
       const before = st.slice;
       if (veg) st.slice = markCasters(veg.group, VEG_CASTS, lights.slices, lights.marked, cfg.nearStatic, st.slice);
+      // the exterior dress's lit surfaces (ExteriorDress.tsx: the pavilion's roof and timber, the decks, the memorial's trims) stand in
+      // for faces it took out of the village clone after the clone's casters were marked: they cast as those faces did
+      for (const o of nodes.root.children) if (o.userData.cvDress === true) st.slice = markCasters(o, DRESS_CASTS, lights.slices, lights.marked, cfg.nearStatic, st.slice);
       // the street furniture's posts (mounted beside the model, not in it: the baked posts it replaces are trimmed out)
       for (const o of scene.children) {
         if (o === nodes.root) continue;

@@ -15,10 +15,11 @@ import {
   type Texture,
   type WebGLRenderer,
 } from "three";
-import { getPbrSet, createPbrMaterial, pbrSetInfo, pbrTierFor, type PbrSet } from "./pbr/pbrLibrary";
+import { createPbrMaterial, pbrSetInfo, pbrTierFor, type PbrSet } from "./pbr/pbrLibrary";
+import { pinPbrSet } from "./lots/lotTextures";
 import { patchHouseLight } from "./houses/housesPrep";
 import { litUniform, type VillageTier } from "./villageModelPrep";
-import { SURFACES, findSplits, geometryWithout, memorialTrimBoxes, takeFaces, trimGeometry, type FaceSplit, type SurfaceSpec } from "./exteriorFaces";
+import { SURFACES, findSplits, geometryWithout, memorialTrimBoxes, mergeTaken, takeFaces, trimGeometry, type FaceSplit, type SurfaceSpec } from "./exteriorFaces";
 import { terraceParasol } from "./cafe/terraceParasol";
 import { terraceTableTop } from "./cafe/terraceTableTop";
 
@@ -116,9 +117,27 @@ export function parasolTexture(): CanvasTexture {
 function litSurface(spec: SurfaceSpec, set: PbrSet): MeshStandardMaterial {
   const m = createPbrMaterial(set, {
     normalStrength: spec.normalStrength,
-    params: { color: new Color().setRGB(spec.tint[0], spec.tint[1], spec.tint[2]), roughness: spec.roughness, metalness: spec.metalness, ...(spec.doubleSided ? { side: DoubleSide } : {}) },
+    params: {
+      color: new Color().setRGB(spec.tint[0], spec.tint[1], spec.tint[2]),
+      roughness: spec.roughness,
+      metalness: spec.metalness,
+      ...(spec.doubleSided ? { side: DoubleSide } : {}),
+      ...(spec.vertexColors ? { vertexColors: true } : {}),
+    },
   });
   patchHouseLight(m, `dress-${set.id}`);
+  const sun = spec.sun ?? 1;
+  if (sun !== 1) {
+    // under a roof (SurfaceSpec.sun): the key light scaled
+    const prev = m.onBeforeCompile;
+    m.onBeforeCompile = (shader, r) => {
+      prev.call(m, shader, r);
+      shader.fragmentShader = shader.fragmentShader.replace("directLight.color *= houseSunLit;", `directLight.color *= houseSunLit * ${sun.toFixed(3)};`);
+    };
+    const key = m.customProgramCacheKey.bind(m);
+    m.customProgramCacheKey = () => `${key()}|dress-sun-${sun}`;
+    m.needsUpdate = true;
+  }
   const glow = spec.nightGlow;
   if (glow) {
     // the facade's own night spill (see SurfaceSpec.nightGlow): emissive radiance times how lit the village is
@@ -128,10 +147,14 @@ function litSurface(spec: SurfaceSpec, set: PbrSet): MeshStandardMaterial {
       shader.uniforms.uDressLit = litUniform;
       shader.fragmentShader = shader.fragmentShader
         .replace("void main() {", "uniform float uDressLit;\nvoid main() {")
-        .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>\ntotalEmissiveRadiance += texture2D( map, vMapUv ).rgb * vec3( ${glow.map((v) => v.toFixed(4)).join(", ")} ) * 2.0 * uDressLit;`);
+        // (rebuilt timber: times its vertex colour too, so a deck's gaps and end grain stay dark under the glow)
+        .replace(
+          "#include <emissivemap_fragment>",
+          `#include <emissivemap_fragment>\ntotalEmissiveRadiance += texture2D( map, vMapUv ).rgb * vec3( ${glow.map((v) => v.toFixed(4)).join(", ")} ) * 2.0 * uDressLit${spec.vertexColors ? " * vColor.rgb" : ""};`,
+        );
     };
     const key = m.customProgramCacheKey.bind(m);
-    m.customProgramCacheKey = () => `${key()}|dress-glow-${glow.join(",")}`;
+    m.customProgramCacheKey = () => `${key()}|dress-glow-${glow.join(",")}${spec.vertexColors ? "-vc" : ""}`;
     m.needsUpdate = true;
   }
   return m;
@@ -198,7 +221,41 @@ export function applyDress(root: Object3D, splits: FaceSplit[], sets: ReadonlyMa
   };
   // build the new meshes first (a surface that cannot be made leaves its faces where they are)
   const done = new Set<FaceSplit>();
+  const add = (geometry: BufferGeometry, mat: Material, name: string, shade: boolean): void => {
+    const m = new Mesh(geometry, mat);
+    m.castShadow = shade;
+    m.receiveShadow = shade;
+    m.name = name;
+    m.matrixAutoUpdate = false;
+    m.updateMatrix();
+    m.userData.cvDress = true;
+    root.add(m);
+    added.push(m);
+    geometries.push(geometry);
+  };
+  // the rebuilt ones (timber/): one mesh per rule over all its cells' faces
+  const rebuilt = new Map<string, FaceSplit[]>();
+  for (const s of splits) if (s.rule.rebuild) rebuilt.set(s.rule.id, [...(rebuilt.get(s.rule.id) ?? []), s]);
+  for (const group of rebuilt.values()) {
+    const rule = group[0]!.rule;
+    const mat = material(rule.surface);
+    if (!mat) continue;
+    const spec = SURFACES[rule.surface]!;
+    const tile = spec.pbr ? pbrSetInfo(spec.pbr).tileMeters : 1;
+    let geometry: BufferGeometry | null = null;
+    try {
+      // a rebuild that fails leaves its faces where they are
+      geometry = rule.rebuild!(mergeTaken(group.map((s) => takeFaces(s.mesh, s.taken, spec.uv, tile, true).geometry)), { tile });
+    } catch (e) {
+      console.error(`[exterior dress] ${rule.id}`, e);
+      continue;
+    }
+    if (geometry && geometry.getAttribute("position")?.count) add(geometry, mat, `dress__${rule.id}`, false);
+    else geometry?.dispose();
+    if (!rule.keep) for (const s of group) done.add(s);
+  }
   for (const s of splits) {
+    if (s.rule.rebuild) continue;
     const mat = material(s.rule.surface);
     if (!mat) continue;
     const spec = SURFACES[s.rule.surface]!;
@@ -208,16 +265,8 @@ export function applyDress(root: Object3D, splits: FaceSplit[], sets: ReadonlyMa
     const top = s.rule.surface === "terraceTop";
     const geometry = parasol ? terraceParasol(faces.geometry) : top ? terraceTableTop(faces.geometry, tile) : faces.geometry;
     if (parasol || top) faces.geometry.dispose();
-    const m = new Mesh(geometry, mat);
-    m.castShadow = parasol;
-    m.receiveShadow = parasol || top;
-    m.name = `dress__${s.rule.id}`;
-    m.matrixAutoUpdate = false;
-    m.updateMatrix();
-    m.userData.cvDress = true;
-    root.add(m);
-    added.push(m);
-    geometries.push(geometry);
+    add(geometry, mat, `dress__${s.rule.id}`, parasol);
+    if (top) added[added.length - 1]!.receiveShadow = true;
     done.add(s);
   }
   for (const [mesh, taken] of byMesh) {
@@ -307,7 +356,8 @@ export function ExteriorDress({ root, tier }: { root: Object3D; tier: VillageTie
         const splits = findSplits(root);
         const ids = [...new Set([...splits.map((s) => SURFACES[s.rule.surface]?.pbr), ...TRIM_SURFACES.map((k) => SURFACES[k]?.pbr)].filter((x): x is string => !!x))];
         const sets = new Map<string, PbrSet>();
-        const loaded = await Promise.all(ids.map((id) => getPbrSet(id, pbrTierFor(tier), gl as WebGLRenderer).then((s) => [id, s] as const).catch(() => null)));
+        // held for good (lots/lotTextures pinPbrSet): a lot's bank letting go of a set it shares never frees it under the dress
+        const loaded = await Promise.all(ids.map((id) => pinPbrSet(id, pbrTierFor(tier), gl as WebGLRenderer).then((s) => [id, s] as const).catch(() => null)));
         for (const e of loaded) if (e) sets.set(e[0], e[1]);
         const marble: Texture | null = !MARBLE_MOON || typeof document === "undefined" ? null : marbleTexture();
         if (cancelled) {

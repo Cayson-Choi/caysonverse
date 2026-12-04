@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial } from "three";
-import { CAFE_SHELL_BOX, DRESS_RULES, MEMORIAL_BAYS, MEMORIAL_BLIND, MEMORIAL_SHELL, SURFACES, boxUv, findSplits, geometryWithout, memorialBlindWindows, memorialTrimBoxes, onShell, outward, selectFaces, takeFaces, trimGeometry, type FaceRule, type TriView } from "./exteriorFaces";
+import { CAFE_SHELL_BOX, DRESS_RULES, MEMORIAL_BAYS, MEMORIAL_BLIND, MEMORIAL_SHELL, SURFACES, boxUv, findSplits, geometryWithout, memorialBlindWindows, memorialTrimBoxes, mergeTaken, onShell, outward, selectFaces, takeFaces, trimGeometry, type FaceRule, type TriView } from "./exteriorFaces";
 import { terraceParasol } from "./cafe/terraceParasol";
 import { cullBeyondZ } from "./lots/lotsPrep";
 import { pbrIdsOf } from "./exteriorFacesTestUtil";
@@ -171,5 +171,43 @@ describe("#13 exteriors: cafe siding, memorial stone order", () => {
       // the panel sits inside its surround, recessed behind it
       expect(MEMORIAL_BLIND.panelProud).toBeLessThan(MEMORIAL_BLIND.proud);
     }
+  });
+});
+
+describe("track 2 wood: the pavilion, the footbridge and the terrace rebuilt", () => {
+  const byId = (id: string) => DRESS_RULES.find((r) => r.id === id);
+
+  it("every timber rule rebuilds its faces with vertex colours on a library wood", () => {
+    for (const id of ["pavilion-roof", "pavilion-ceiling", "pavilion-floor", "pavilion-paint", "pavilion-band", "footbridge-deck", "footbridge-frame", "terrace-deck", "terrace-furniture"]) {
+      const r = byId(id);
+      expect(r, id).toBeDefined();
+      expect(typeof r!.rebuild, id).toBe("function");
+      expect(SURFACES[r!.surface], id).toBeDefined();
+    }
+    for (const k of ["maru", "dancheong", "dancheongUnder", "bridgeDeck", "bridgeOak", "terraceDeck", "walnut"]) expect(SURFACES[k]!.vertexColors, k).toBe(true);
+    expect(SURFACES.dancheong!.pbr).toBe("dancheong_wood");
+    expect(SURFACES.maru!.pbr).toBe("wood_pine_natural");
+    // under the roof: no key light (it leaked between the rafters through the shadow bias)
+    expect(SURFACES.dancheongUnder!.sun).toBe(0);
+    // the ceiling is built from the roof's faces, which stay (the roof rule rebuilds them as tiles)
+    expect(byId("pavilion-ceiling")!.keep).toBe(true);
+    // the 창방's old 단청 band (its atlas u ran over four regions) goes, nothing in its place
+    expect(byId("pavilion-band")!.rebuild!(new BufferGeometry(), { tile: 1 })).toBeNull();
+    // the tile roof is single-sided now (the ceiling hides its back)
+    expect(SURFACES.giwa!.doubleSided).toBeFalsy();
+  });
+
+  it("takeFaces carries the baked swatch colours when asked, and mergeTaken joins cells' faces", () => {
+    const m = quads();
+    const a = takeFaces(m, [0, 3], { mode: "keep", unit: 1 }, 1, true).geometry;
+    const b = takeFaces(m, [6, 9], { mode: "keep", unit: 1 }, 1, true).geometry;
+    expect(takeFaces(m, [0], { mode: "keep", unit: 1 }, 1).geometry.getAttribute("color")).toBeUndefined();
+    expect(a.getAttribute("color").getX(0)).toBeCloseTo(1);
+    expect(b.getAttribute("color").getX(0)).toBeCloseTo(0.5);
+    const all = mergeTaken([a, b]);
+    expect(all.getAttribute("position").count).toBe(12);
+    expect(all.getAttribute("color").getX(6)).toBeCloseTo(0.5);
+    expect(all.getAttribute("position").getX(6)).toBeCloseTo(b.getAttribute("position").getX(0));
+    expect(mergeTaken([a])).toBe(a);
   });
 });

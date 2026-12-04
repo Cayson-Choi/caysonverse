@@ -1,5 +1,5 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RepeatWrapping, RGBAFormat, SRGBColorSpace, UnsignedByteType, type Texture, type WebGLRenderer } from "three";
-import { getPbrKtx2Loader, getPbrSet, pbrSetInfo, pbrUrl, releasePbrSet, type PbrTier } from "../pbr/pbrLibrary";
+import { getPbrKtx2Loader, getPbrSet, pbrSetInfo, pbrUrl, releasePbrSet, type PbrSet, type PbrTier } from "../pbr/pbrLibrary";
 import { versionedUrl } from "../modelUrl";
 
 /**
@@ -119,6 +119,21 @@ export const letGoPbrSet = releaseSet;
 /** How many hold a set now. */
 export function pbrSetHolders(id: string, tier: PbrTier): number {
   return holders.get(`${id}@${tier}`) ?? 0;
+}
+
+/** The sets held for good (`pinPbrSet`). */
+const pinned = new Set<string>();
+
+/**
+ * A library set held for the page's life (the village's exterior dress, ExteriorDress.tsx): a lot's bank or a room letting go of a set
+ * it shares with it then never frees its GPU maps under the dress (which re-uploaded them on its next draw, and the next lot to want
+ * the set loaded and uploaded a second copy). Loaded as `getPbrSet` would.
+ */
+export function pinPbrSet(id: string, tier: PbrTier, gl: WebGLRenderer): Promise<PbrSet> {
+  const key = `${id}@${tier}`;
+  if (pinned.has(key)) return getPbrSet(id, tier, gl);
+  pinned.add(key);
+  return acquireSet(id, tier, gl);
 }
 
 /** How long (ms) a set's full maps stay after no detailed lot wants them (a walk past a corner does not reload them). */
