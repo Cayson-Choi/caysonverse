@@ -2,6 +2,7 @@ import { versionedUrl } from "./modelUrl";
 import { SETTS_MATERIALS, SETTS_RELIEF, fixSettsUv } from "./settsRelief";
 import { GRASS_MATERIALS, GROUND_SMOOTH_MATERIAL, GROUND_GRAIN_MATERIALS, GROUND_LAWN_PARS, GROUND_PARS, groundGrainTexture, groundMapFragment, lawnMapFragment } from "./groundDetail";
 import { LAWN, LAWN_DEFINES, bindLawnMaterial, bindLawnUniforms, unbindLawnMaterial } from "./lawn";
+import { withGroundNormals } from "./groundNormals";
 import {
   Box3,
   BufferGeometry,
@@ -56,6 +57,9 @@ import { renderScale } from "../game/renderScale";
 import { VILLAGE_LAYOUT } from "@caysonverse/shared/village/villageLayout";
 import type { DayNightState } from "./dayNightBlend";
 import { SS_DAY_FUNCTION, SS_FRAGMENT_PARS, SS_MAIN_TOP, SS_VERTEX_PARS, SS_VERTEX_WORLD, bindSunShadowUniforms } from "./sunShadows";
+
+/** Rounds of neighbour averaging on the lawns' ground normals (groundNormals.ts): the west hill's triangles stop showing as patches of light. */
+export const LAWN_NORMAL_SMOOTHING = 2;
 
 /**
  * The village model (`village.glb`, 케이슨 마을 Task 6) dressed for the game (Task 7) — the pure part, unit-tested
@@ -956,6 +960,13 @@ export function prepareVillage(
         o.geometry = fixed.geometry;
         own.push(fixed.geometry);
       } else fixed.geometry.dispose();
+    }
+    // the lawns' ground (a mesh of LM_grass alone): smooth normals welded across the export's split corners and softened
+    // (groundNormals.ts): the live sun, the blades' relief and the slope projections read a smooth hill, not the west hill's facets
+    if (materialsOf(o).every((m) => m.name === "LM_grass")) {
+      const smooth = withGroundNormals(o.geometry, LAWN_NORMAL_SMOOTHING);
+      o.geometry = smooth;
+      own.push(smooth);
     }
     for (const m of materialsOf(o)) {
       if (!found.has(m.name)) found.set(m.name, m);

@@ -39,6 +39,9 @@ describe("groundDetail: close-up ground sharpness", () => {
     const village = lawnMapFragment(true, false);
     expect(village).toContain("lawnSample( vSsWorld, ssDayN );");
     expect(village).toContain("gEarth");
+    // the earth patches take the lawn scan's own light and dark (no smooth smear), after the lawn is sampled
+    expect(village).toContain("gEarth *= mix( 1.0, clamp( lawnGrain, 0.4, 1.8 ), 0.85 );");
+    expect(village.indexOf("lawnSample(")).toBeLessThan(village.indexOf("lawnGrain"));
     expect(village).not.toContain("lakeVcW");
     // the village's live sun lights the blades (its n.l), never past the flat ground's dark side (ssDayNl 0 stays 0)
     expect(village).toContain("if ( ssDayNl > 1e-4 ) ssDayNl = max( pow( max( dot( lawnN, uSsSunDir ), 0.0 ), 0.65 ), 1.1e-4 );");

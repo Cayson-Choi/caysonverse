@@ -4,6 +4,8 @@ import { LAKE_AREA, LAKE_DECKS, LAKE_LAMPS, LAKE_SHOP } from "@caysonverse/share
 import { clapboardGeometry } from "./lakeOfficeJoinery";
 import { DEFAULT_SEAM, cellKey, lawnTopOf, prepareLakeStructures, seamOf, smoothGroundNormals, structureMaterial } from "./lakeModelPrep";
 import { lakeShoreField } from "./lakeWater";
+import { groundNormals } from "../village/groundNormals";
+import { LAWN_NORMAL_SMOOTHING } from "../village/villageModelPrep";
 
 const onDeck = (x: number, z: number) => LAKE_DECKS.some((d) => x >= d.box.minX && x <= d.box.maxX && z >= d.box.minZ && z <= d.box.maxZ);
 
@@ -107,7 +109,7 @@ describe("the water's shore distance field", () => {
 });
 
 describe("the lake lawn's smooth normals (its ground comes without any)", () => {
-  it("welds corners by position across uv seams, area-weighted, every face turned up; a mesh with normals keeps its own", () => {
+  it("welds corners by position across uv seams, every face turned up, softened like the village's lawn; a mesh with normals keeps its own", () => {
     // a ridge along z at x 0: two faces sloping down to each side, the ridge's corners duplicated (a light-map seam), the east face wound down
     const g = new BufferGeometry();
     g.setAttribute(
@@ -124,17 +126,20 @@ describe("the lake lawn's smooth normals (its ground comes without any)", () => 
     smoothGroundNormals(g);
     const n = g.getAttribute("normal");
     expect(n.count).toBe(8);
+    expect(LAWN_NORMAL_SMOOTHING).toBeGreaterThan(0);
+    expect(Array.from(n.array)).toEqual(Array.from(groundNormals(g, LAWN_NORMAL_SMOOTHING)));
     // the ridge: both sides' faces averaged to straight up, on both copies
     for (const i of [1, 2, 4, 5]) {
       expect(n.getX(i)).toBeCloseTo(0, 5);
       expect(n.getY(i)).toBeCloseTo(1, 5);
     }
-    // the feet: their own face's normal (45 degrees), turned up whatever the winding
+    // the feet: their own face's tilt (45 degrees) softened toward the ridge's, turned up whatever the winding
     const r = Math.SQRT1_2;
-    expect(n.getX(0)).toBeCloseTo(-r, 5);
-    expect(n.getY(0)).toBeCloseTo(r, 5);
-    expect(n.getX(6)).toBeCloseTo(r, 5);
-    expect(n.getY(6)).toBeCloseTo(r, 5);
+    for (const [i, side] of [[0, -1], [6, 1]] as const) {
+      expect(n.getX(i) * side).toBeGreaterThan(0);
+      expect(n.getX(i) * side).toBeLessThan(r);
+      expect(n.getY(i)).toBeGreaterThan(r);
+    }
     // idempotent: a geometry with normals is left alone
     const before = g.getAttribute("normal");
     smoothGroundNormals(g);

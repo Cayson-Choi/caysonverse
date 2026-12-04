@@ -35,7 +35,8 @@ import {
 import { LAKE_AREA } from "@caysonverse/shared/village/lakeLayout";
 import { configureLightmap, lightmapMaterial } from "../game/hub/hubModelPrep";
 import { GRASS_VARIATION_PARS } from "../village/grassVariation";
-import { GROUND_GRADE, GROUND_GRADE_NIGHT, liftMaterial, type VillageTier } from "../village/villageModelPrep";
+import { GROUND_GRADE, GROUND_GRADE_NIGHT, LAWN_NORMAL_SMOOTHING, liftMaterial, type VillageTier } from "../village/villageModelPrep";
+import { groundNormals } from "../village/groundNormals";
 import type { DayNightState } from "../village/dayNightBlend";
 
 /** A rectangle of the village model the lake replaces (lake.glb `extras.lake.seam`). */
@@ -144,49 +145,13 @@ const LAKE_LIGHT = { nightMap: lakeNightMap, nightBlend: lakeNightBlend, key: "l
 const LAKE_GRASS_LIGHT = { ...LAKE_LIGHT, geoNormal: true };
 
 /**
- * Smooth normals for a ground mesh exported without any (lake.glb's lawn): each corner takes the area-weighted normals of every face
- * that meets at its position (welded by position to the centimetre, across the light map's uv seams), every face turned up. The lawn's
- * live sun, its blades' relief and its slope projections then read a smooth hill instead of flat triangles.
+ * Smooth normals for a ground mesh exported without any (lake.glb's lawn): groundNormals (welded by position across the light map's uv
+ * seams, every face turned up, softened like the village's lawn), so the lawn's live sun, its blades' relief and its slope projections read
+ * a smooth hill instead of flat triangles.
  */
 export function smoothGroundNormals(g: BufferGeometry): void {
   if (g.attributes.normal) return;
-  const pos = g.attributes.position!;
-  const idx = g.index;
-  const tris = Math.floor((idx ? idx.count : pos.count) / 3);
-  const keyOf = (i: number) => `${Math.round(pos.getX(i) * 100)},${Math.round(pos.getY(i) * 100)},${Math.round(pos.getZ(i) * 100)}`;
-  const keys: string[] = new Array(pos.count);
-  for (let i = 0; i < pos.count; i++) keys[i] = keyOf(i);
-  const sum = new Map<string, Vector3>();
-  const a = new Vector3();
-  const b = new Vector3();
-  const c = new Vector3();
-  for (let t = 0; t < tris; t++) {
-    const i0 = idx ? idx.getX(t * 3) : t * 3;
-    const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
-    const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
-    a.fromBufferAttribute(pos, i0);
-    b.fromBufferAttribute(pos, i1).sub(a);
-    c.fromBufferAttribute(pos, i2).sub(a);
-    const n = b.cross(c);
-    if (n.y < 0) n.negate();
-    for (const i of [i0, i1, i2]) {
-      const k = keys[i]!;
-      const acc = sum.get(k);
-      if (acc) acc.add(n);
-      else sum.set(k, n.clone());
-    }
-  }
-  const out = new Float32Array(pos.count * 3);
-  for (let i = 0; i < pos.count; i++) {
-    const n = sum.get(keys[i]!);
-    if (n && n.lengthSq() > 0) {
-      n.normalize();
-      out[i * 3] = n.x;
-      out[i * 3 + 1] = n.y;
-      out[i * 3 + 2] = n.z;
-    } else out[i * 3 + 1] = 1;
-  }
-  g.setAttribute("normal", new BufferAttribute(out, 3));
+  g.setAttribute("normal", new BufferAttribute(groundNormals(g, LAWN_NORMAL_SMOOTHING), 3));
 }
 /** The facilities' own night light map (UV1 of lake_structures.glb) and its light recipe (same weight as the terrain's). */
 export const structuresNightMap: { value: Texture | null } = { value: null };

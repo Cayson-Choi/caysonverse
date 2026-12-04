@@ -130,6 +130,8 @@ const ROCK_BLEND = /* glsl */ `{
   float gHigh = smoothstep( 6.0, 26.0, vSsWorld.y ) * smoothstep( -60.0, -90.0, vSsWorld.x );
   float gRock = gHigh * smoothstep( 0.38, 0.62, gvNoise( vSsWorld.xz * 0.21 + 2.0 ) * 0.65 + gvNoise( vSsWorld.xz * 0.9 ) * 0.35 );
   vec3 gEarth = vec3( 0.38, 0.32, 0.23 ) * ( 0.65 + 0.7 * gvNoise( vSsWorld.xz * 2.3 ) );
+  // the earth's grain: the lawn scan's own light and dark under it (lawn.ts lawnGrain), so a patch reads as soil, not a smooth smear
+  gEarth *= mix( 1.0, clamp( lawnGrain, 0.4, 1.8 ), 0.85 );
   sampledDiffuseColor.rgb = mix( sampledDiffuseColor.rgb, gEarth, gRock * 0.7 );
 }`;
 

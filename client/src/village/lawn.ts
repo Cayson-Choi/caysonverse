@@ -34,6 +34,12 @@ export const LAWN = {
   relief: 1.0,
   /** The mown swaths' sheen: the brightness swing between a swath seen with the blades and against them (each way). */
   sheen: 0.18,
+  /** The far grain: the scan this many times larger, laid on where a pixel spans more than ~2.5 cm (hills and lawns seen from afar). */
+  farScale: 8,
+  /** How much of the far grain's change around the scan's mean shows (1 = all of it). */
+  far: 0.85,
+  /** The broad stands' strength on a slope (from ~30 degrees; 1 on the flat, eased from ~14): a stand seen across a hill reads as a band. */
+  slopeVary: 0.25,
   /** The village lawn's own tile in the fallback (T_grass: 3 m a uv unit, measured). */
   fallbackTileM: 3,
 } as const;
@@ -55,6 +61,7 @@ export const lawnUniforms = {
   uLawnTile: { value: LAWN.fallbackTileM as number },
   uLawnRelief: { value: 0 },
   uLawnSheen: { value: 0 },
+  uLawnFar: { value: 0 },
 };
 
 /** Bind the shared uniforms onto a shader (onBeforeCompile). */
@@ -75,9 +82,13 @@ uniform vec3 uLawnGain;
 uniform float uLawnTile;
 uniform float uLawnRelief;
 uniform float uLawnSheen;
+uniform float uLawnFar;
 vec3 lawnAlb;
 vec3 lawnTilt;
 vec3 lawnN;
+// the scan's mean colour, and its brightness at this pixel against that mean (lawnSample)
+vec3 lawnMean;
+float lawnGrain;
 // the scan's mean tilt (its smallest mip): taken off every tap, so a variant's quarter turn never tilts a whole band of lawn (at a low
 // sun the bands showed as wavy light and dark patches)
 vec2 lawnTilt0;
@@ -122,61 +133,117 @@ void lawnPlane( vec2 uv, vec2 gx, vec2 gy, out vec3 a, out vec3 n ) {
     n = mix( n, n2, w );
   }
 }
+// one projection's albedo only (the far grain: no normal taps)
+void lawnPlaneA( vec2 uv, vec2 gx, vec2 gy, out vec3 a ) {
+  float k = gvNoise( uv * 0.31 + 1.7 ) * 5.0 + gvNoise( uv * 1.13 + 4.1 ) * 2.0;
+  float ia = floor( k );
+  float f = fract( k );
+  if ( f < 0.27 || f > 0.73 ) {
+    vec4 v = lawnVariant( f < 0.5 ? ia : ia + 1.0 );
+    mat2 r = mat2( v.z, v.w, - v.w, v.z );
+    a = textureGrad( map, r * uv + v.xy, r * gx, r * gy ).rgb;
+  } else {
+    vec4 v0 = lawnVariant( ia );
+    vec4 v1 = lawnVariant( ia + 1.0 );
+    mat2 r0 = mat2( v0.z, v0.w, - v0.w, v0.z );
+    mat2 r1 = mat2( v1.z, v1.w, - v1.w, v1.z );
+    vec3 a0 = textureGrad( map, r0 * uv + v0.xy, r0 * gx, r0 * gy ).rgb;
+    vec3 a1 = textureGrad( map, r1 * uv + v1.xy, r1 * gx, r1 * gy ).rgb;
+    a = mix( a0, a1, smoothstep( 0.4, 0.6, f + clamp( 0.6 * dot( a1 - a0, vec3( 1.0 ) ), - 0.12, 0.12 ) ) );
+  }
+}
+// The lawn's colour variation at a projection's coordinate q (metres along the ground; fp a pixel's footprint there, metres): broad stands
+// (90 m and 23 m), lighter ones a touch warmer; lusher patches of ~7 m, deeper and bluer green; ~14 m drifts between a sunnier yellow-green
+// and a cooler blue-green; clumps of ~3 m; tufts (~1.2 m and ~0.45 m, on a turned grid: the light and dark stands a real lawn shows from a
+// few metres), each faded out where a pixel spans a good part of one, so nothing shimmers far off. Each centred on 1 (the mean stays the
+// graded green). A slope reads it on its side projections (lawnSample), so no stand is stretched into a streak down a hill, with the broad
+// stands (m, p, h) weakened by k there (LAWN.slopeVary): seen across a hill a stand reads as a band.
+vec3 lawnVary( vec2 q, float fp, float k ) {
+  float m = ( gvNoise( q * 0.011 ) * 0.6 + gvNoise( q * 0.043 + 9.0 ) * 0.4 - 0.5 ) * k;
+  float p = ( gvNoise( q * 0.14 + 5.1 ) - 0.5 ) * k;
+  float h = ( gvNoise( q * 0.07 + 1.9 ) - 0.5 ) * k;
+  float c = gvNoise( q * 0.31 + 2.3 ) - 0.5;
+  vec2 tq = mat2( 0.8, 0.6, - 0.6, 0.8 ) * q;
+  float t = ( gvNoise( tq * 0.83 + 7.3 ) - 0.5 ) * 0.4 * ( 1.0 - smoothstep( 0.12, 0.35, fp ) ) + ( gvNoise( tq * 2.2 + 3.9 ) - 0.5 ) * 0.6 * ( 1.0 - smoothstep( 0.05, 0.14, fp ) );
+  return ( 1.0 + m * vec3( 0.75, 0.62, 0.7 ) ) * ( 1.0 + p * vec3( 0.8, 0.6, 0.3 ) ) * ( 1.0 + h * vec3( 0.36, 0.1, - 0.4 ) ) * ( 1.0 + 0.3 * c ) * ( 1.0 + t * vec3( 0.42, 0.34, 0.2 ) );
+}
+// One projection of the lawn (q: metres along it, gx / gy: its screen gradients, off: its tile offset): the scan's albedo and tilt, the
+// far grain where the scan's own blades are gone into its small mips (a pixel spans more than ~2.5 cm: a hill or a lawn seen from tens of
+// metres keeps a grass texture instead of a smooth plate) — the same scan LAWN.farScale times larger, as a change around its mean
+// colour — and the variation (k: its broad stands' strength). g: the scan's brightness against its mean (the west hill's earth takes its
+// grain from it).
+void lawnSurface( vec2 q, vec2 gx, vec2 gy, float off, float k, out vec3 a, out vec3 n, out float g ) {
+  float s = 1.0 / uLawnTile;
+  lawnPlane( q * s + off, gx * s, gy * s, a, n );
+  float fp = max( length( gx ), length( gy ) );
+  float wf = smoothstep( 0.025, 0.06, fp ) * uLawnFar;
+  if ( wf > 0.001 ) {
+    const float fs = ${(1 / LAWN.farScale).toFixed(4)};
+    vec3 af;
+    lawnPlaneA( q * ( s * fs ) + off + 0.23, gx * ( s * fs ), gy * ( s * fs ), af );
+    a *= mix( vec3( 1.0 ), af / max( lawnMean, vec3( 0.02 ) ), wf );
+  }
+  const vec3 luma = vec3( 0.2126, 0.7152, 0.0722 );
+  g = dot( a, luma ) / max( dot( lawnMean, luma ), 0.02 );
+  a *= lawnVary( q, fp, k );
+}
 void lawnSample( vec3 w, vec3 ng ) {
   vec3 dwx = dFdx( w );
   vec3 dwy = dFdy( w );
 #ifdef LAWN_NORMAL
   lawnTilt0 = textureLod( uLawnNormal, vec2( 0.5 ), 16.0 ).xy * 2.0 - 1.0;
 #endif
-  float s = 1.0 / uLawnTile;
+  // the scan's mean colour (its smallest mip): the far grain is laid on as a change around it
+  lawnMean = textureLod( map, vec2( 0.5 ), 16.0 ).rgb;
   vec3 a;
   vec3 n;
-  lawnPlane( w.xz * s, dwx.xz * s, dwy.xz * s, a, n );
+  float g;
+  float kt = 1.0;
+#ifdef LAWN_SLOPES
+  // steep ground (from ~30 degrees) also takes the side projections: across x-facing faces (z, -y) and z-facing ones (x, -y), blended
+  // over a band so no line shows where the face turns. Weights from the mesh's smooth normal (groundNormals.ts): never a facet's edge.
+  float top = smoothstep( 0.62, 0.86, abs( ng.y ) );
+  // the broad stands weaken from ~14 degrees to the slope's strength at ~30 (where the side projections start): a stand seen across a
+  // hill's foot reads as a band
+  const float svk = ${LAWN.slopeVary.toFixed(2)};
+  kt = mix( svk, 1.0, smoothstep( 0.86, 0.97, abs( ng.y ) ) );
+#endif
+  lawnSurface( w.xz, dwx.xz, dwy.xz, 0.0, kt, a, n, g );
   // u along +x, v along +z
   vec3 tilt = vec3( n.x, 0.0, n.y );
+  float fp = max( length( dwx.xz ), length( dwy.xz ) );
 #ifdef LAWN_SLOPES
-  // steep ground (from ~38 degrees) also takes the side projections: across x-facing faces (z, -y) and z-facing ones (x, -y), blended
-  // over a band so no line shows where the face turns. Weights from the mesh's smooth normal (the village's; a facet's on the lake,
-  // which has no slopes): never a facet's edge.
-  float top = smoothstep( 0.62, 0.86, abs( ng.y ) );
   if ( top < 0.999 ) {
     float ax = abs( ng.x );
     float az = abs( ng.z );
     float wx = smoothstep( - 0.2, 0.2, ( ax - az ) / max( ax + az, 1e-4 ) );
     vec3 sa = vec3( 0.0 );
     vec3 st = vec3( 0.0 );
+    float sg = 0.0;
     vec3 a2;
     vec3 n2;
+    float g2;
     if ( wx > 0.001 ) {
-      lawnPlane( vec2( w.z, - w.y ) * s + 0.37, vec2( dwx.z, - dwx.y ) * s, vec2( dwy.z, - dwy.y ) * s, a2, n2 );
+      lawnSurface( vec2( w.z, - w.y ), vec2( dwx.z, - dwx.y ), vec2( dwy.z, - dwy.y ), 0.37, svk, a2, n2, g2 );
       // u along +z, v down the face (-y)
       sa += a2 * wx;
       st += vec3( 0.0, - n2.y, n2.x ) * wx;
+      sg += g2 * wx;
     }
     if ( wx < 0.999 ) {
-      lawnPlane( vec2( w.x, - w.y ) * s + 0.61, vec2( dwx.x, - dwx.y ) * s, vec2( dwy.x, - dwy.y ) * s, a2, n2 );
+      lawnSurface( vec2( w.x, - w.y ), vec2( dwx.x, - dwx.y ), vec2( dwy.x, - dwy.y ), 0.61, svk, a2, n2, g2 );
       // u along +x, v down the face (-y)
       sa += a2 * ( 1.0 - wx );
       st += vec3( n2.x, - n2.y, 0.0 ) * ( 1.0 - wx );
+      sg += g2 * ( 1.0 - wx );
     }
     a = mix( sa, a, top );
     tilt = mix( st, tilt, top );
+    g = mix( sg, g, top );
   }
 #endif
-  // broad stands (90 m and 23 m), lighter ones a touch warmer; lusher patches of ~7 m, deeper and bluer green; clumps of ~3 m.
-  // Each centred on 1 (the mean stays the graded green).
-  float m = gvNoise( w.xz * 0.011 ) * 0.6 + gvNoise( w.xz * 0.043 + 9.0 ) * 0.4 - 0.5;
-  float p = gvNoise( w.xz * 0.14 + 5.1 ) - 0.5;
-  // ~14 m drifts between a sunnier yellow-green and a cooler blue-green
-  float h = gvNoise( w.xz * 0.07 + 1.9 ) - 0.5;
-  float c = gvNoise( w.xz * 0.31 + 2.3 ) - 0.5;
-  // tufts (~1.2 m and ~0.45 m, on a turned grid): the light and dark stands a real lawn shows from a few metres, which the scan's even
-  // 1.4 m tile lacks (the lawn read as one flat carpet from the follow camera); each fades out where a pixel spans a good part of one,
-  // so nothing shimmers far off
-  vec2 tq = mat2( 0.8, 0.6, - 0.6, 0.8 ) * w.xz;
-  float fp = max( length( dwx.xz ), length( dwy.xz ) );
-  float t = ( gvNoise( tq * 0.83 + 7.3 ) - 0.5 ) * 0.4 * ( 1.0 - smoothstep( 0.12, 0.35, fp ) ) + ( gvNoise( tq * 2.2 + 3.9 ) - 0.5 ) * 0.6 * ( 1.0 - smoothstep( 0.05, 0.14, fp ) );
-  lawnAlb = a * uLawnGain * ( 1.0 + m * vec3( 0.75, 0.62, 0.7 ) ) * ( 1.0 + p * vec3( 0.8, 0.6, 0.3 ) ) * ( 1.0 + h * vec3( 0.36, 0.1, - 0.4 ) ) * ( 1.0 + 0.3 * c ) * ( 1.0 + t * vec3( 0.42, 0.34, 0.2 ) );
+  lawnGrain = g;
+  lawnAlb = a * uLawnGain;
 #ifndef LAWN_NO_SHEEN
   // mown swaths (1.6 m) in two directions meeting along soft, wandering borders: blades laid away from the eye look lighter, toward it
   // darker, so the stripes swap as the camera turns (a real lawn's sheen); none seen square across. Soft-edged, only on near-flat ground
@@ -304,6 +371,7 @@ export function lawnUniformsWith(maps: LawnMaps): typeof lawnUniforms {
     uLawnTile: { value: LAWN.tileM },
     uLawnRelief: { value: maps.normal ? LAWN.relief : 0 },
     uLawnSheen: { value: LAWN.sheen },
+    uLawnFar: { value: LAWN.far },
   };
 }
 
@@ -398,6 +466,7 @@ function activate(maps: LawnMaps | null): void {
   lawnUniforms.uLawnTile.value = maps ? LAWN.tileM : LAWN.fallbackTileM;
   lawnUniforms.uLawnRelief.value = maps?.normal ? LAWN.relief : 0;
   lawnUniforms.uLawnSheen.value = maps ? LAWN.sheen : 0;
+  lawnUniforms.uLawnFar.value = maps ? LAWN.far : 0;
   for (const [m, b] of bound) dress(m as LawnSlots, b);
 }
 

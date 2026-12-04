@@ -61,6 +61,7 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     expect(lawnUniforms.uLawnGain.value.toArray()).toEqual([1, 1, 1]);
     expect(lawnUniforms.uLawnNormal.value).toBe(LAWN_FLAT_NORMAL);
     expect(lawnUniforms.uLawnSheen.value).toBe(0); // no mown sheen on the old texture
+    expect(lawnUniforms.uLawnFar.value).toBe(0); // nor the far grain
     m.dispose();
   });
 
@@ -82,6 +83,7 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     expect(lawnUniforms.uLawnRelief.value).toBe(LAWN.relief);
     expect(lawnUniforms.uLawnGain.value.toArray()).toEqual([...LAWN.gain]);
     expect(lawnUniforms.uLawnSheen.value).toBe(LAWN.sheen);
+    expect(lawnUniforms.uLawnFar.value).toBe(LAWN.far);
     // switching back frees the clones and gives the material its own texture back
     const clone = m.map!;
     const freed = vi.fn();
@@ -90,6 +92,7 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     expect(m.map).toBe(own);
     expect(freed).toHaveBeenCalledTimes(1);
     expect(lawnUniforms.uLawnSheen.value).toBe(0);
+    expect(lawnUniforms.uLawnFar.value).toBe(0);
     m.dispose();
   });
 
@@ -161,6 +164,7 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     expect(own.uLawnRelief.value).toBe(LAWN.relief);
     expect(own.uLawnNormal).not.toBe(lawnUniforms.uLawnNormal);
     expect(own.uLawnSheen.value).toBe(LAWN.sheen);
+    expect(own.uLawnFar.value).toBe(LAWN.far);
   });
 
   it("the light tier (phone) loads only the 1K albedo: no normal download, the flat normal, no relief", async () => {
@@ -192,9 +196,34 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     // two taps only inside a band's edge
     expect(LAWN_PARS).toContain("if ( f < 0.27 || f > 0.73 )");
     // every tint is centred on 1: the mean stays the graded green (the neighbours were calibrated against it)
-    expect(LAWN_PARS).toMatch(/gvNoise\( w\.xz \* 0\.011 \) \* 0\.6 \+ gvNoise\( w\.xz \* 0\.043 \+ 9\.0 \) \* 0\.4 - 0\.5/);
-    expect(LAWN_PARS).toContain("gvNoise( w.xz * 0.14 + 5.1 ) - 0.5");
-    expect(LAWN_PARS).toContain("gvNoise( w.xz * 0.31 + 2.3 ) - 0.5");
+    expect(LAWN_PARS).toContain("float m = ( gvNoise( q * 0.011 ) * 0.6 + gvNoise( q * 0.043 + 9.0 ) * 0.4 - 0.5 ) * k;");
+    expect(LAWN_PARS).toContain("gvNoise( q * 0.14 + 5.1 ) - 0.5");
+    expect(LAWN_PARS).toContain("gvNoise( q * 0.31 + 2.3 ) - 0.5");
+    // the variation is read on each projection's own coordinate (a slope's side projections: no stand stretched into a streak downhill)
+    const surface = LAWN_PARS.slice(LAWN_PARS.indexOf("void lawnSurface("), LAWN_PARS.indexOf("void lawnSample("));
+    expect(surface).toContain("a *= lawnVary( q, fp, k );");
+    expect(LAWN_PARS).toContain("lawnSurface( w.xz, dwx.xz, dwy.xz, 0.0, kt, a, n, g );");
+    expect(LAWN_PARS).toContain("lawnSurface( vec2( w.z, - w.y ), vec2( dwx.z, - dwx.y ), vec2( dwy.z, - dwy.y ), 0.37, svk, a2, n2, g2 );");
+    expect(LAWN_PARS).toContain("lawnSurface( vec2( w.x, - w.y ), vec2( dwx.x, - dwx.y ), vec2( dwy.x, - dwy.y ), 0.61, svk, a2, n2, g2 );");
+    // the broad stands (not the clumps and tufts) weaken on a slope: full on the flat, eased out from ~14 to ~30 degrees
+    expect(LAWN_PARS).toContain("float p = ( gvNoise( q * 0.14 + 5.1 ) - 0.5 ) * k;");
+    expect(LAWN_PARS).toContain("float h = ( gvNoise( q * 0.07 + 1.9 ) - 0.5 ) * k;");
+    expect(LAWN_PARS).toContain(`const float svk = ${LAWN.slopeVary.toFixed(2)};`);
+    expect(LAWN_PARS).toContain("kt = mix( svk, 1.0, smoothstep( 0.86, 0.97, abs( ng.y ) ) );");
+    expect(LAWN.slopeVary).toBeGreaterThan(0);
+    expect(LAWN.slopeVary).toBeLessThan(1);
+    // the far grain: the scan LAWN.farScale times larger, only where a pixel spans more than ~2.5 cm, as a change around the scan's mean
+    expect(surface).toContain("float wf = smoothstep( 0.025, 0.06, fp ) * uLawnFar;");
+    expect(surface).toContain(`const float fs = ${(1 / LAWN.farScale).toFixed(4)};`);
+    expect(surface).toContain("a *= mix( vec3( 1.0 ), af / max( lawnMean, vec3( 0.02 ) ), wf );");
+    expect(LAWN_PARS).toContain("lawnMean = textureLod( map, vec2( 0.5 ), 16.0 ).rgb;");
+    // its grain is taken before the variation (the west hill's earth reads it), the slopes' blended like the albedo
+    expect(surface.indexOf("g = dot( a, luma )")).toBeLessThan(surface.indexOf("a *= lawnVary"));
+    expect(LAWN_PARS).toContain("g = mix( sg, g, top );");
+    expect(LAWN_PARS).toContain("lawnGrain = g;");
+    expect(LAWN.farScale).toBeGreaterThan(1);
+    expect(LAWN.far).toBeGreaterThan(0);
+    expect(LAWN.far).toBeLessThanOrEqual(1);
     // the tufts fade out by the pixel's footprint (no shimmer far off)
     expect(LAWN_PARS).toContain("( 1.0 - smoothstep( 0.12, 0.35, fp ) )");
     expect(LAWN_PARS).toContain("( 1.0 - smoothstep( 0.05, 0.14, fp ) )");

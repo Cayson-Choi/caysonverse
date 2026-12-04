@@ -38,6 +38,7 @@ import {
   STAR_SIZE,
   VILLAGE_CAMERA_PLANES,
   VILLAGE_GROUND_DECAL,
+  LAWN_NORMAL_SMOOTHING,
   applyDayNight,
   applyVegetationDayNight,
   vegNightUniform,
@@ -69,6 +70,7 @@ import {
 } from "./villageModelPrep";
 import { sunShadowUniforms } from "./sunShadows";
 import { lawnUniforms } from "./lawn";
+import { groundNormals } from "./groundNormals";
 import { NEAR_FADE_KEY } from "../game/clickPick";
 import { DAY_LIFT, NIGHT_LOOK, dayNightAt, indoorState, type DayNightState } from "./dayNightBlend";
 import { parseKstTime } from "@caysonverse/shared/village/sunClock";
@@ -193,6 +195,37 @@ describe("prepareVillage: the model dressed for the game", () => {
       expect(f.root.getObjectByName(n)!.visible, `${n} in the source`).toBe(true);
     }
     for (const n of ["village_lm_11", "village_sky", "village_water_11", "inst__far_0_0"]) expect(nodes.root.getObjectByName(n)!.visible, n).toBe(true);
+  });
+
+  it("a lawn mesh (LM_grass alone) gets the smooth ground normals on a copy of its geometry; the loaded model and other meshes keep theirs", () => {
+    const f = fixture();
+    // a ridge with its corners duplicated (a light-map seam), exported with split (per-face) normals
+    const g = new BufferGeometry();
+    g.setAttribute("position", new Float32BufferAttribute([-2, 0, 0, 0, 2, 0, 0, 2, 4, -2, 0, 4, 0, 2, 0, 0, 2, 4, 2, 0, 4, 2, 0, 0], 3));
+    g.setAttribute("uv", new Float32BufferAttribute(new Array(16).fill(0.5), 2));
+    const r = Math.SQRT1_2;
+    g.setAttribute("normal", new Float32BufferAttribute([...[0, 1, 2, 3].flatMap(() => [-r, r, 0]), ...[0, 1, 2, 3].flatMap(() => [r, r, 0])], 3));
+    g.setIndex([0, 2, 1, 0, 3, 2, 7, 5, 4, 7, 6, 5]);
+    const hill = new Mesh(g, f.mats.LM_grass);
+    hill.name = "village_lm_11_8";
+    f.root.add(hill);
+    const exported = g.getAttribute("normal");
+    const nodes = prepareVillage(f.root, new Texture(), "high");
+    const lawn = nodes.root.getObjectByName("village_lm_11_8") as Mesh;
+    expect(lawn.geometry).not.toBe(g);
+    expect(nodes.own).toContain(lawn.geometry);
+    expect(lawn.geometry.getAttribute("position")).toBe(g.getAttribute("position"));
+    expect(lawn.geometry.getAttribute("uv")).toBe(g.getAttribute("uv"));
+    expect(Array.from(lawn.geometry.getAttribute("normal").array)).toEqual(Array.from(groundNormals(g, LAWN_NORMAL_SMOOTHING)));
+    // the ridge's two copies now share one normal, straight up
+    const n = lawn.geometry.getAttribute("normal");
+    expect(n.getY(1)).toBeCloseTo(1, 5);
+    expect(n.getX(4)).toBeCloseTo(n.getX(1), 6);
+    // the source keeps its exported normals; a mesh that also carries other materials is left alone
+    expect((f.root.getObjectByName("village_lm_11_8") as Mesh).geometry).toBe(g);
+    expect(g.getAttribute("normal")).toBe(exported);
+    const box = (nodes.root.getObjectByName("village_lm_11") as Mesh).geometry.getAttribute("normal");
+    expect(Array.from({ length: box.count }, (_, i) => box.getY(i)).some((y) => y < -0.99)).toBe(true); // its floor still faces down
   });
 
   it("puts the light map on every LM_ material (the hub's recipe) and on nothing else", () => {
