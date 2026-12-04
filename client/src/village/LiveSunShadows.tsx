@@ -59,8 +59,8 @@ export interface SunShadowStats {
 const CASTS = (name: string): boolean =>
   name.startsWith("LM_") || name === "M_bark" || name === "M_moon" || name === "M_lamp" || name.startsWith("M_leaf_");
 /** The runtime vegetation that casts (the trees and bushes, their far sprites too; not the flowers in the beds, nor the beds' soil: a flat skin on the bed). */
-/** The runtime street furniture (street/StreetFurniture.tsx: the lamp posts and banner poles that replace the baked ones). */
-const STREET_CASTS = (name: string): boolean => name === "M_street_metal";
+/** The runtime street furniture (street/StreetFurniture.tsx: the lamp posts, banner poles and awnings that replace the baked ones). */
+const STREET_CASTS = (name: string): boolean => name === "M_street_metal" || name === "M_cloth_street-awning";
 /** The houses' model (집 외관 A8): the walls, roofs, trims, porches and the rooms behind the windows; not the glass, the screens or the lamps' lenses. */
 const HOUSE_CASTS = (name: string): boolean => name.startsWith("LM_") || name === "M_window" || name === "M_leaf_flora";
 /** The lot buildings' lit surfaces (L5, lots/lotsPrep.ts: every `LM_*` under the root marked `userData.cvLots`, whatever the kit names them). */
