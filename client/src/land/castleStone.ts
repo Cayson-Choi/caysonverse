@@ -30,10 +30,12 @@ export const ASHLAR_COURSES = 5;
 const f = (x: number) => x.toFixed(5);
 const jointVec = (c: readonly number[]) => `vec4(${[0, 1, 2, 3].map((i) => f(c[i] ?? 2)).join(", ")})`;
 
+// cwSeed is FLAT: one value per wall module / tower. Interpolated, its float noise (a few ulps, varying across the screen) went through
+// the block hash amplified, so a block's tone flickered in thin vertical stripes (the shops' plinths from a few metres; worse on phones).
 const VERT_HEAD = /* glsl */ `
 varying vec2 cwUv;
 varying float cwLocalY;
-varying float cwSeed;
+flat varying float cwSeed;
 varying vec3 cwWorld;
 `;
 const VERT_BODY = /* glsl */ `
@@ -53,7 +55,7 @@ function fragHead(tile: number): string {
   return /* glsl */ `
 varying vec2 cwUv;
 varying float cwLocalY;
-varying float cwSeed;
+flat varying float cwSeed;
 varying vec3 cwWorld;
 float cwHash( vec4 p ) {
   p = fract( p * vec4( 0.1031, 0.1030, 0.0973, 0.1099 ) );

@@ -2,9 +2,9 @@
  * The real surfaces of the park's shops, snack kiosk and ticket booth (texture roadmap track 4, 2026-12-04: the 12-01 audit found their
  * walls and plinths one flat colour each). They wear the PBR library's sets the village already keeps on the GPU (its exterior dress and
  * the gatehouse beside the promenade use them: the cafe and memorial render, the gate's oak and granite, the castle's ashlar), so the park
- * adds no download and no second copy of a texture: each material is a clone sharing the upload.
+ * adds no second copy of a texture (each material is a clone sharing the upload) and no download but the clay roof tiles' (below).
  *
- *   render   stucco_white     the plastered walls and gables, tinted to each building's own colour (vertex colours)
+ *   render   stucco_white     the plastered walls and gables, tinted to each building's own colour (vertex colours), a soft lime tone
  *   ashlar   stone_ashlar     the plinths and chimney stacks: the castle wall's sandstone in smaller courses (its cut-stone patch:
  *                             a tone per block, lime joints, bevelled arrises)
  *   dressed  granite_flamed   quoins, cap courses, steps, sills and chimney caps: jointless dressed stone, its speckle softened to a
@@ -12,8 +12,12 @@
  *   oak      wood_oak         the half-timbering, door leaves, counters, shelves, window boxes (grain along each member)
  *   painted  wood_oak         painted joinery (frames, shutters, the booth's back door): the oak's grain telegraphing through the
  *                             paint (its relief only; the colour is the paint's, vertex colours)
+ *   roof     roof_clay_tile   the shops' and the snack kiosk's new red clay pantiles (round 2, 2026-12-04: the park's RoofingTiles013A
+ *                             was a near-black blur that read as one flat dark slab; their designed tint was this terracotta)
+ *            roof_slate       the ticket booth's blue slates: the park wall's towers' own slate and blue (the castle keeps it loaded)
  *
- * The sets load before the park is revealed (ParkWorld suspends on them through `useParkSurfaceSets`).
+ * The sets load before the park is revealed (ParkWorld suspends on them through `useParkSurfaceSets`). roof_clay_tile is the one set the
+ * village does not already hold when the gate is pressed (its school lot loads it only nearby): the park fetches it (1.4 MB at 1k).
  */
 import { createContext, use, useContext } from "react";
 import { Color, MeshStandardMaterial, type WebGLRenderer } from "three";
@@ -22,7 +26,7 @@ import type { VillageTier } from "../village/villageModelPrep";
 import { patchCastleStone } from "./castleStone";
 import type { GeoBuilder } from "./geoBuilder";
 
-export const PARK_SURFACE_SET_IDS = ["stucco_white", "stone_ashlar", "granite_flamed", "wood_oak"] as const;
+export const PARK_SURFACE_SET_IDS = ["stucco_white", "stone_ashlar", "granite_flamed", "wood_oak", "roof_clay_tile", "roof_slate"] as const;
 export type ParkSurfaceSetId = (typeof PARK_SURFACE_SET_IDS)[number];
 export type ParkSurfaceSets = Readonly<Record<ParkSurfaceSetId, PbrSet>>;
 
@@ -70,6 +74,11 @@ export function useParkSurfaces(): ParkSurfaceSets | null {
   return useContext(ParkSurfaceContext);
 }
 
+/** The arris chamfer of the planed timbers and the joinery (m): brand-new joinery's crisp edges catching the light (round 2). */
+export const TIMBER_BEVEL = 0.018;
+/** The stained oak's grain against its mean colour (1: the scan's own; round 2: deepened so the frames read as timber from the follow camera). */
+export const TIMBER_CONTRAST = 1.6;
+
 // ───────────────────────── materials ─────────────────────────
 
 /** A library material with metre UVs (one UV unit a metre): the repeat from the set's real tile, `unit` metres a UV unit. */
@@ -89,8 +98,9 @@ function libMaterial(set: PbrSet, opts: { normal?: number; color?: [number, numb
 }
 
 /**
- * Pull a scan's albedo toward its own mean colour (the map's last mip): `k` of its contrast is kept. The flamed granite's black-and-white
- * speckle then reads as a fine-grained buff stone while its relief (the normal map) and its roughness stay the scan's.
+ * Pull a scan's albedo toward its own mean colour (the map's last mip): `k` of its contrast is kept (above 1: deepened). The flamed
+ * granite's black-and-white speckle then reads as a fine-grained buff stone while its relief (the normal map) and its roughness stay the
+ * scan's; the stained oak's grain shows through its stain.
  */
 function softenAlbedo(m: MeshStandardMaterial, k: number): void {
   const prev = m.onBeforeCompile;
@@ -100,7 +110,7 @@ function softenAlbedo(m: MeshStandardMaterial, k: number): void {
       "#include <map_fragment>",
       /* glsl */ `#ifdef USE_MAP
   vec4 sampledDiffuseColor = texture2D( map, vMapUv );
-  sampledDiffuseColor.rgb = mix( textureLod( map, vMapUv, 16.0 ).rgb, sampledDiffuseColor.rgb, ${k.toFixed(3)} );
+  sampledDiffuseColor.rgb = max( mix( textureLod( map, vMapUv, 16.0 ).rgb, sampledDiffuseColor.rgb, ${k.toFixed(3)} ), 0.0 );
   diffuseColor *= sampledDiffuseColor;
 #endif`,
     );
@@ -112,12 +122,62 @@ function softenAlbedo(m: MeshStandardMaterial, k: number): void {
 /**
  * The plaster: the stucco's trowelled relief and its faint tone at real scale (2 m a tile), in the building's own colour (vertex colours).
  * `gain` lifts the set's near-white, faintly yellow albedo (and its occlusion) so a wall keeps the colour and brightness it was chosen at
- * (measured on the bakery's shaded front at noon: within 4 % of the old plain plaster).
+ * (measured on the bakery's shaded front at noon: within 4 % of the old plain plaster). Round 2 (lead review 2026-12-04: "the infill
+ * panels are still flat beige"): a hand-laid lime render's soft cloud over the scan (`limeTone`) and a deeper relief, so a panel reads
+ * as plaster from the follow camera too, not only up close. Brand-new: no stains, the cloud is the render's own tone.
  */
 export function renderMaterial(sets: ParkSurfaceSets, gain: [number, number, number] = [1.48, 1.48, 1.58]): MeshStandardMaterial {
-  const m = libMaterial(sets.stucco_white, { normal: 1.6, color: gain });
+  const m = libMaterial(sets.stucco_white, { normal: 2.4, color: gain });
+  limeTone(m, sets.stucco_white.info.tileMeters, LIME_TONE);
   m.name = "park_render";
   return m;
+}
+
+/** The depth of a fresh lime render's tone: its brightness's swing about the wall's colour (at most half of this either way, typically a tenth). */
+export const LIME_TONE = 0.28;
+
+/**
+ * A fresh lime render's tone: the soft, even cloud of a hand-laid lime coat (a hand's sweep to an arm's span across), over the scan's own
+ * fine grain. A smooth value noise in metres (three octaves, 0.9 m, 34 cm and 14 cm), each octave faded out once its blots are a few
+ * pixels across, so far walls stay calm and nothing sparkles; brightness only (`amp`), the wall keeps its colour. Round 2: the scan's
+ * own albedo, magnified and blurred for the cloud, gave either terrazzo specks (sharp) or nothing (blurred).
+ */
+function limeTone(m: MeshStandardMaterial, tile: number, amp: number): void {
+  const prev = m.onBeforeCompile;
+  m.onBeforeCompile = (shader, renderer) => {
+    prev.call(m, shader, renderer);
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "void main() {",
+        /* glsl */ `float limeHash( vec2 q ) {
+  vec3 r = fract( vec3( q.xyx ) * 0.1031 );
+  r += dot( r, r.yzx + 33.33 );
+  return fract( ( r.x + r.y ) * r.z );
+}
+float limeNoise( vec2 q ) {
+  vec2 i = floor( q );
+  vec2 f = fract( q );
+  f = f * f * ( 3.0 - 2.0 * f );
+  return mix( mix( limeHash( i ), limeHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( limeHash( i + vec2( 0.0, 1.0 ) ), limeHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
+}
+void main() {`,
+      )
+      .replace(
+        "#include <map_fragment>",
+        /* glsl */ `#ifdef USE_MAP
+  vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+  vec2 limeP = vMapUv * ${tile.toFixed(4)};
+  float limePx = fwidth( limeP.x ) + fwidth( limeP.y );
+  float limeCloud = 0.55 * ( limeNoise( limeP * 1.1 + vec2( 3.1, 5.3 ) ) - 0.5 );
+  limeCloud += 0.3 * ( limeNoise( limeP * 2.9 + vec2( 7.7, 1.9 ) ) - 0.5 ) * ( 1.0 - smoothstep( 0.05, 0.12, limePx * 2.9 ) );
+  limeCloud += 0.15 * ( limeNoise( limeP * 7.3 + vec2( 1.3, 9.1 ) ) - 0.5 ) * ( 1.0 - smoothstep( 0.05, 0.12, limePx * 7.3 ) );
+  sampledDiffuseColor.rgb *= 1.0 + ${amp.toFixed(3)} * limeCloud;
+  diffuseColor *= sampledDiffuseColor;
+#endif`,
+      );
+  };
+  const key = m.customProgramCacheKey.bind(m);
+  m.customProgramCacheKey = () => `${key()}|lime${tile.toFixed(2)}:${amp.toFixed(3)}`;
 }
 
 /**
@@ -141,9 +201,12 @@ export function dressedMaterial(sets: ParkSurfaceSets, color: [number, number, n
   return m;
 }
 
-/** Oak (1.83 m a tile, grain along u): tinted by vertex colours over the set's warm mid-brown. */
-export function oakMaterial(sets: ParkSurfaceSets, normal = 1): MeshStandardMaterial {
-  const m = libMaterial(sets.wood_oak, { normal, color: [1, 1, 1] });
+/**
+ * Oak (1.83 m a tile, grain along u): tinted by vertex colours over the set's warm mid-brown. `contrast` above 1 deepens the grain against
+ * its mean colour (round 2: the dark-stained frames read as flat brown from the follow camera; the stain keeps the figure showing).
+ */
+export function oakMaterial(sets: ParkSurfaceSets, normal = 1, contrast = 1): MeshStandardMaterial {
+  const m = libMaterial(sets.wood_oak, { normal, color: [1, 1, 1], contrast });
   m.name = "park_oak";
   return m;
 }
@@ -152,6 +215,16 @@ export function oakMaterial(sets: ParkSurfaceSets, normal = 1): MeshStandardMate
 export function paintedMaterial(sets: ParkSurfaceSets): MeshStandardMaterial {
   const m = libMaterial(sets.wood_oak, { normal: 0.45, map: false, roughness: 0.85 });
   m.name = "park_painted";
+  return m;
+}
+
+/**
+ * A tiled roof: the shops' and kiosk's red clay pantiles (2.9 m a tile) or the ticket booth's slates (2 m), UVs in metres with u along the
+ * eaves and v up the slope (the courses lie along the eaves). `color` tints the set (the slates: the park towers' blue).
+ */
+export function roofMaterial(sets: ParkSurfaceSets, kind: "clay" | "slate", color: readonly [number, number, number] = [1, 1, 1]): MeshStandardMaterial {
+  const m = libMaterial(kind === "clay" ? sets.roof_clay_tile : sets.roof_slate, { normal: 1.3, color: [color[0], color[1], color[2]] });
+  m.name = kind === "clay" ? "park_roof_clay" : "park_roof_slate";
   return m;
 }
 

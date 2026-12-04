@@ -2,8 +2,11 @@ import { versionedUrl } from "../village/modelUrl";
 import { CanvasTexture, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, Vector2, type MeshStandardMaterialParameters } from "three";
 import { isTouchDevice } from "../device";
 
-/** The CC0 ambientCG sets (client/public/textures/park, LICENSE.md): colour, OpenGL normal and roughness maps, 1K. */
-export const PARK_SETS = ["Grass001", "PavingStones070", "Gravel023", "PaintedMetal013", "RoofingTiles013A", "Concrete034", "Plaster003", "PaintedPlaster017", "LeafyGrass", "WoodFloor051"] as const;
+/**
+ * The CC0 ambientCG sets (client/public/textures/park, LICENSE.md): colour, OpenGL normal and roughness maps, 1K. (RoofingTiles013A left
+ * the list 2026-12-04: the shops and booths, its only users, wear the PBR library's clay tiles and slates.)
+ */
+export const PARK_SETS = ["Grass001", "PavingStones070", "Gravel023", "PaintedMetal013", "Concrete034", "Plaster003", "PaintedPlaster017", "LeafyGrass", "WoodFloor051"] as const;
 export type ParkSet = (typeof PARK_SETS)[number];
 
 export const parkTextureUrls = (set: ParkSet): [string, string, string] => [versionedUrl(`/textures/park/${set}_c.webp`), versionedUrl(`/textures/park/${set}_n.webp`), versionedUrl(`/textures/park/${set}_r.webp`)];
@@ -15,17 +18,6 @@ export interface PbrMaps {
   c: Texture;
   n: Texture;
   r: Texture;
-}
-
-/** A flat spot of RoofingTiles013A (no groove in its normal map within 4 texels; uv as the map is loaded, flipped). */
-export const ROOF_FLAT_UV = [0.862, 0.519] as const;
-
-/**
- * Put the faces `faces` (0..5, in GeoBuilder.box order) of the box a builder made from vertex `v0` on that one flat spot of the tiles: a
- * roof slab's thin edges and a ridge's sides, where the tiles' grooves, drawn across a few centimetres, glinted as rows of bright dashes.
- */
-export function flatRoofFaces(b: { uv: number[] }, v0: number, faces: readonly number[]): void {
-  for (const f of faces) for (let k = 0; k < 4; k++) b.uv.splice(2 * (v0 + 4 * f + k), 2, ...ROOF_FLAT_UV);
 }
 
 /** Pick one set's three loaded maps out of the list `useTexture(ALL_PARK_URLS)` returned. */

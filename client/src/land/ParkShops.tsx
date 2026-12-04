@@ -6,10 +6,11 @@ import { dayNight } from "../village/dayNightDriver";
 import { CanvasTexture, Color, DoubleSide, MeshStandardMaterial, SRGBColorSpace, type Object3D, type Texture } from "three";
 import { PARK_SHOPS, type ParkShop } from "@caysonverse/shared/village/parkArea";
 import { GeoBuilder, norm, type V3 } from "./geoBuilder";
-import { flatRoofFaces, parkMaterial, pickSet } from "./pbr";
+import { parkMaterial, pickSet } from "./pbr";
+import { addRoll } from "./parkShapes";
 import { addShopWindow } from "./parkShopWindows";
 import { shopWindows } from "@caysonverse/shared/village/parkShopWindowLayout";
-import { ashlarMaterial, dressedMaterial, oakMaterial, paintedMaterial, renderMaterial, useParkSurfaces, worldUv, type ParkSurfaceSets } from "./parkSurfaces";
+import { TIMBER_BEVEL, TIMBER_CONTRAST, ashlarMaterial, dressedMaterial, oakMaterial, paintedMaterial, renderMaterial, roofMaterial, useParkSurfaces, worldUv, type ParkSurfaceSets } from "./parkSurfaces";
 
 const X: V3 = [1, 0, 0];
 const Y: V3 = [0, 1, 0];
@@ -172,7 +173,7 @@ function addPlainFace(p: ShopParts, s: ParkShop, F: V3, dist: number, latHalf: n
   for (const l of [-latHalf + 0.25, 0, latHalf - 0.25]) post(p.oak, at(0.06, wallH / 2 + 0.5, l), F, L, 0.1, 0.15, wallH / 2 - 0.5, beam);
   for (const y of [1.2, 2.75, wallH - 0.12]) p.oak.box(at(0.07, y, 0), F, Y, 0.11, 0.14, latHalf + 0.05, beam, OAK_M);
   if (door) {
-    p.painted.box(at(0.04, 1.3, 0), F, Y, 0.17, 1.3, 0.75, [0.05, 0.035, 0.025]);
+    p.painted.box(at(0.04, 1.3, 0), F, Y, 0.17, 1.3, 0.75, [0.05, 0.035, 0.025], 1);
     addDoorLeaf(p, F, at, 0.20, 2.48);
     for (const e of [-1, 1]) post(p.oak, at(0.15, 1.3, e * 0.72), F, L, 0.12, 0.09, 1.35, beam);
     p.oak.box(at(0.16, 2.7, 0), F, Y, 0.13, 0.11, 0.9, beam, OAK_M);
@@ -261,6 +262,20 @@ function addDoorLeaf(p: ShopParts, face: V3, at: (d: number, y: number, l: numbe
   p.fittings.cylinder(at(0.332, grip + 0.032, 0.44), at(0.332, grip + 0.032, 0.314), 0.018, 0.015, 8, BRASS, true);
 }
 
+/**
+ * A roof slab's UVs (the box a builder made from vertex `v0`, centred at `mid`, `dir` down the slope, `L` its half length) in metres with
+ * u along the eaves and v up the slope: the pantiles' courses lie along the eaves at their true size. The eave's lip (the box's first face)
+ * reads the row of tiles just above it, drawn down the lip: the pantiles' rolls in section.
+ */
+function tileCourses(b: GeoBuilder, v0: number, mid: V3, dir: V3, L: number): void {
+  for (let i = v0; i < v0 + 24; i++) {
+    const rel: V3 = [b.pos[3 * i]! - mid[0], b.pos[3 * i + 1]! - mid[1], b.pos[3 * i + 2]! - mid[2]];
+    const up = -(rel[0] * dir[0] + rel[1] * dir[1] + rel[2] * dir[2]);
+    b.uv[2 * i] = b.pos[3 * i + 2]!;
+    b.uv[2 * i + 1] = i < v0 + 4 ? -L + 0.06 : up;
+  }
+}
+
 /** The roof's slope (radians), and the heights (m) of its underside at the gable's outer corner and over the ridge line. */
 function roofLine(s: ParkShop, wallH: number): { alpha: number; eave: number; apex: number } {
   const half = s.d / 2;
@@ -298,7 +313,7 @@ function addShop(p: ShopParts, glass: GeoBuilder, s: ParkShop, shut: V3, index: 
   for (let k = -s.w / 2 + 0.7; k < s.w / 2 - 0.9; k += s.w / 3) p.oak.box(c(half + 0.09, 3.5, k + s.w / 6), F, [0, 0.7071, -0.7071], 0.09, 0.12, 0.95, beam, OAK_M);
   // door: a recessed dark opening in a thick frame, a transom, a step and a lantern
   const dz = -s.w / 4;
-  p.painted.box(c(half + 0.04, 1.4, dz), F, Y, 0.18, 1.45, 0.85, [0.05, 0.035, 0.025]);
+  p.painted.box(c(half + 0.04, 1.4, dz), F, Y, 0.18, 1.45, 0.85, [0.05, 0.035, 0.025], 1);
   addDoorLeaf(p, F, (d, y, l) => c(half + d, y, dz + l), 0.20, 2.79);
   for (const e of [-1, 1]) post(p.oak, c(half + 0.16, 1.4, dz + e * 0.82), F, LAT, 0.13, 0.1, 1.5, beam);
   p.oak.box(c(half + 0.18, 2.95, dz), F, Y, 0.15, 0.12, 1.0, beam, OAK_M);
@@ -306,33 +321,34 @@ function addShop(p: ShopParts, glass: GeoBuilder, s: ParkShop, shut: V3, index: 
   addLantern(p, F, (d, y, l) => c(half + d, y, dz + l), 2.4, 1.1);
   for (const opening of shopWindows(s)) addShopWindow(opening, s.id, p.painted, p.goods, glass, shut, p.oak);
   addShopAwning(p, s, half, dz);
-  // the pitched roof: a tiled course over timber boarding (its soffit and fascia; the tile slab's underside showed the tiles' grooves
-  // there, glinting in the low sun), a ridge cap, a chimney stack with a cap and a pot
+  // the pitched roof: red clay pantiles (their courses along the eaves, UVs in metres) over timber boarding, a fascia under each eave and a
+  // barge board up each verge (the roof's own thickness, its edges finished), a half-round ridge; a chimney stack with a cap and a pot.
+  // Round 2 (lead review 2026-12-04): the old tiles' map was a near-black blur, the roof one flat dark slab with square edges.
   const rh = s.roofH;
   const ca = Math.cos(line.alpha);
   const sa = Math.sin(line.alpha);
   const L = Math.hypot(half + 0.45, rh) / 2 + 0.2;
+  const zHalf = s.w / 2 + 0.55;
   for (const sgn of [1, -1]) {
     const dir: V3 = [s.faces * sgn * ca, -sa, 0];
     const nrm: V3 = [s.faces * sgn * sa, ca, 0];
     const mid: V3 = [s.x + s.faces * sgn * (half / 2 + 0.22), wallH + rh / 2 + 0.06, s.z];
-    const at = (n: number, d = 0): V3 => [mid[0] + nrm[0] * n + dir[0] * d, mid[1] + nrm[1] * n + dir[1] * d, mid[2]];
+    const at = (n: number, d = 0, z = 0): V3 => [mid[0] + nrm[0] * n + dir[0] * d, mid[1] + nrm[1] * n + dir[1] * d, mid[2] + z];
     const i0 = p.roof.idx.length;
     const v0 = p.roof.vertices;
-    p.roof.box(at(0.065), dir, nrm, L, 0.045, s.w / 2 + 0.55, [1, 1, 1], 2.4);
-    // its underside (the box's fourth face) lies on the boarding: dropped. Its thin edges wear one flat spot of the tiles (their
-    // grooves, drawn across a 9 cm strip, glinted as a row of bright dashes along the eave)
+    p.roof.box(at(0.065), dir, nrm, L, 0.045, zHalf, [1, 1, 1], 1);
+    // its underside (the box's fourth face) lies on the boarding: dropped
     p.roof.idx.splice(i0 + 18, 6);
-    flatRoofFaces(p.roof, v0, [0, 1, 4, 5]);
-    p.oak.box(at(-0.045), dir, nrm, L, 0.065, s.w / 2 + 0.55, beam, OAK_M);
+    tileCourses(p.roof, v0, mid, dir, L);
+    p.oak.box(at(-0.045), dir, nrm, L, 0.065, zHalf, beam, OAK_M);
+    // the fascia: a board square to the rafters under the tiles' lip, the eave's full depth
+    p.oak.box(at(-0.1, L - 0.03), dir, nrm, 0.03, 0.1, zHalf + 0.044, beam, OAK_M);
+    // the barge boards: up each verge, over the tiles' and the boarding's ends, standing a little proud of the tiles
+    for (const ez of [-1, 1]) p.oak.box(at(-0.02, -0.01, ez * (zHalf + 0.022)), dir, nrm, L + 0.02, 0.15, 0.022, beam, OAK_M);
   }
-  // the ridge: the tiles' own texture at their size along it (it was the whole texture stretched over the 15 m ridge)
-  const ridge0 = p.roof.idx.length;
-  const ridgeV = p.roof.vertices;
-  p.roof.box([s.x, wallH + rh + 0.14, s.z], F, Y, 0.38, 0.11, s.w / 2 + 0.6, [1, 1, 1], 2.4);
-  // (its underside sits in the slabs: dropped; its sides and ends on the tiles' flat spot, like the slabs' edges)
-  p.roof.idx.splice(ridge0 + 18, 6);
-  flatRoofFaces(p.roof, ridgeV, [0, 1, 4, 5]);
+  // the ridge: half-round ridge tiles along the top, over the slabs' meeting and the barge boards' heads
+  const ridgeY = wallH + rh / 2 + 0.06 + 0.11 / ca + Math.tan(line.alpha) * (half / 2 + 0.22) - 0.02;
+  addRoll(p.roof, [s.x, ridgeY, s.z - zHalf - 0.06], [s.x, ridgeY, s.z + zHalf + 0.06], Y, 0.15, [1, 1, 1]);
   const chim: V3 = [s.x - s.faces * (half * 0.4), wallH + rh + 0.5, s.z + s.w / 3];
   p.ashlar.box(chim, X, Y, 0.5, 1.15, 0.5, [0.96, 0.93, 0.88]);
   worldUv(p.ashlar, a0);
@@ -351,7 +367,7 @@ function addShop(p: ShopParts, glass: GeoBuilder, s: ParkShop, shut: V3, index: 
 
 /** The shops' parts built (no materials: unit-testable). */
 export function buildShops() {
-  const p: ShopParts = { render: new GeoBuilder(), ashlar: new GeoBuilder(), dressed: new GeoBuilder(), oak: new GeoBuilder({ grainLong: true }), painted: new GeoBuilder({ grainLong: true }), fittings: new GeoBuilder(), roof: new GeoBuilder(), cloth: new GeoBuilder(), goods: new GeoBuilder(), lamp: new GeoBuilder() };
+  const p: ShopParts = { render: new GeoBuilder(), ashlar: new GeoBuilder(), dressed: new GeoBuilder(), oak: new GeoBuilder({ grainLong: true, bevel: TIMBER_BEVEL }), painted: new GeoBuilder({ grainLong: true, bevel: TIMBER_BEVEL }), fittings: new GeoBuilder(), roof: new GeoBuilder(), cloth: new GeoBuilder(), goods: new GeoBuilder(), lamp: new GeoBuilder() };
   const glass = PARK_SHOPS.map(() => new GeoBuilder());
   PARK_SHOPS.forEach((s, i) => addShop(p, glass[i]!, s, SHUTTERS[i % SHUTTERS.length]!, i));
   return {
@@ -373,7 +389,9 @@ export function buildShops() {
 function fallbackMaterials(all: Texture[]) {
   const plaster = parkMaterial(pickSet(all, "Plaster003"), 0.7 / 3, { useColor: false, vertexColors: true, normalScale: 0.5, color: new Color("#ffffff") });
   const wood = parkMaterial(pickSet(all, "WoodFloor051"), 1 / 2.4, { vertexColors: true, normalScale: 0.6 });
-  return { render: plaster, ashlar: plaster, dressed: plaster, oak: wood, painted: wood };
+  // (the clay's own terracotta, plain: the park's old tile map was a near-black blur)
+  const roof = new MeshStandardMaterial({ vertexColors: true, color: new Color("#b8684c"), roughness: 0.85 });
+  return { render: plaster, ashlar: plaster, dressed: plaster, oak: wood, painted: wood, roof };
 }
 
 function surfaceMaterials(sets: ParkSurfaceSets) {
@@ -381,8 +399,9 @@ function surfaceMaterials(sets: ParkSurfaceSets) {
     render: renderMaterial(sets),
     ashlar: ashlarMaterial(sets, 2.25),
     dressed: dressedMaterial(sets),
-    oak: oakMaterial(sets, 1),
+    oak: oakMaterial(sets, 1, TIMBER_CONTRAST),
     painted: paintedMaterial(sets),
+    roof: roofMaterial(sets, "clay"),
   };
 }
 
@@ -399,7 +418,6 @@ export function Shops({ all }: { all: Texture[] }) {
     lampMat.emissiveIntensity = 0.05 + 1.6 * l;
   });
   const mats = useMemo(() => (sets ? surfaceMaterials(sets) : fallbackMaterials(all)), [sets, all]);
-  const roofMat = useMemo(() => parkMaterial(pickSet(all, "RoofingTiles013A"), 1, { color: new Color("#e29a7c"), normalScale: 1.0 }), [all]);
   const clothMat = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: DoubleSide }), []);
   const goodsMat = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: DoubleSide }), []);
   const fittingsMat = useMemo(() => new MeshStandardMaterial({ name: "park_shop_fittings", vertexColors: true, roughness: 0.45, metalness: 0.6 }), []);
@@ -441,7 +459,7 @@ export function Shops({ all }: { all: Texture[] }) {
       {built.glass.map((g, i) => (
         <mesh key={i} geometry={g} material={glassMats[i % glassMats.length]!.mat} />
       ))}
-      <mesh geometry={built.roof} material={roofMat} castShadow receiveShadow />
+      <mesh geometry={built.roof} material={mats.roof} castShadow receiveShadow />
       <mesh geometry={built.cloth} material={clothMat} castShadow receiveShadow />
       <mesh geometry={built.goods} material={goodsMat} castShadow receiveShadow />
       {signs.map(({ s, face, board }) => (

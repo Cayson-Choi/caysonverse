@@ -1,10 +1,11 @@
 import { useEffect, useMemo } from "react";
 import { Color, DoubleSide, Euler, Matrix4, MeshStandardMaterial, Quaternion, Vector3, type Texture } from "three";
 import { GeoBuilder, norm, type V3 } from "./geoBuilder";
-import { addHipRoof, addLathe } from "./parkShapes";
+import { addHipRoof, addLathe, addRoll } from "./parkShapes";
 import { boothBoardTexture, chalkMenuTexture } from "./canvasTextures";
-import { flatRoofFaces, parkMaterial, pickSet } from "./pbr";
-import { ashlarMaterial, dressedMaterial, oakMaterial, paintedMaterial, renderMaterial, useParkSurfaces, worldUv } from "./parkSurfaces";
+import { parkMaterial, pickSet } from "./pbr";
+import { PARK_WALL_LOOK } from "./CastleWall";
+import { TIMBER_BEVEL, TIMBER_CONTRAST, ashlarMaterial, dressedMaterial, oakMaterial, paintedMaterial, renderMaterial, roofMaterial, useParkSurfaces, worldUv } from "./parkSurfaces";
 
 const X: V3 = [1, 0, 0];
 const Y: V3 = [0, 1, 0];
@@ -21,7 +22,10 @@ export interface BoothSpec {
   kind: "snack" | "ticket";
   /** The plaster's colour (sRGB hex). */
   plaster: string;
-  /** The roof tile's tint. */
+  /**
+   * The roof tile's designed tint (over the park's old near-black tile map). Round 2 the library's tiles carry their own colour: the snack
+   * kiosk's red clay as designed, the ticket booth's blue from the park towers' slate (`kind`).
+   */
   tile: string;
   /** The signboard's words. */
   title: string;
@@ -195,8 +199,8 @@ export function buildBooth(s: BoothSpec) {
   const dressed = new GeoBuilder();
   const plaster = new GeoBuilder();
   const roof = new GeoBuilder();
-  const wood = new GeoBuilder({ grainLong: true });
-  const painted = new GeoBuilder({ grainLong: true });
+  const wood = new GeoBuilder({ grainLong: true, bevel: TIMBER_BEVEL });
+  const painted = new GeoBuilder({ grainLong: true, bevel: TIMBER_BEVEL });
   const cloth = new GeoBuilder();
   const goods = new GeoBuilder();
   const { x, z, w, d } = s;
@@ -288,7 +292,8 @@ export function buildBooth(s: BoothSpec) {
   // a tiled hip roof with a deep overhang, a ridge cap, fascia and a finial
   const over = 0.55;
   const rise = 1.15;
-  addHipRoof(roof, x, wallTop, z, hx + over, hz + over, rise, [1, 1, 1], 1.7);
+  // (UVs in metres: the library's tiles at their true size, the courses along the eaves)
+  addHipRoof(roof, x, wallTop, z, hx + over, hz + over, rise, [1, 1, 1], 1);
   const rl = Math.max(0, hx - hz);
   wood.box([x, wallTop + 0.04, z + hz + over], X, Y, hx + over, 0.07, 0.04, timber, 1);
   wood.box([x, wallTop + 0.04, z - hz - over], X, Y, hx + over, 0.07, 0.04, timber, 1);
@@ -298,10 +303,10 @@ export function buildBooth(s: BoothSpec) {
   const soffit = wallTop - 0.02;
   for (const sz of [-1, 1]) wood.box([x, soffit, z + sz * (hz + over / 2)], X, Y, hx + over, 0.015, over / 2, timber, 1);
   for (const sx of [-1, 1]) wood.box([x + sx * (hx + over / 2), soffit, z], X, Y, over / 2, 0.015, hz, timber, 1);
-  // the ridge: the roof's own tiles along its top, its sides and ends on the tiles' flat spot (their grooves glinted there in dashes)
-  const ridgeV = roof.vertices;
-  roof.box([x, wallTop + rise + 0.05, z], X, Y, rl + 0.28, 0.08, 0.13, [1, 1, 1], 1.7);
-  flatRoofFaces(roof, ridgeV, [0, 1, 4, 5]);
+  // half-round capping tiles along the ridge and down the four hips (round 2: a square box on the ridge, the hips bare)
+  const top = wallTop + rise;
+  addRoll(roof, [x - rl - 0.08, top + 0.02, z], [x + rl + 0.08, top + 0.02, z], Y, 0.1, [1, 1, 1]);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) addRoll(roof, [x + sx * (hx + over), wallTop + 0.03, z + sz * (hz + over)], [x + sx * rl, top + 0.02, z], Y, 0.08, [1, 1, 1], 8);
   goods.cylinder([x, wallTop + rise + 0.1, z], [x, wallTop + rise + 0.52, z], 0.03, 0.01, 6, [0.88, 0.7, 0.28]);
   goods.cylinder([x, wallTop + rise + 0.34, z], [x, wallTop + rise + 0.46, z], 0.12, 0.0, 10, [0.88, 0.7, 0.28]);
   // a hanging lantern at each front corner
@@ -347,15 +352,18 @@ export function Booth({ all, spec }: { all: Texture[]; spec: BoothSpec }) {
       // the stucco in the booth's own colour (the set's near-white lifted back to it)
       const render = renderMaterial(sets);
       render.color.multiply(new Color(spec.plaster));
-      return { stone: ashlarMaterial(sets, 1.7), dressed: dressedMaterial(sets), render, oak: oakMaterial(sets, 1), painted: paintedMaterial(sets) };
+      // the roof: the snack kiosk's red clay pantiles (the shops' own), the ticket booth's blue slates (the park towers' slate and blue)
+      const roof = spec.kind === "ticket" ? roofMaterial(sets, "slate", PARK_WALL_LOOK.roof) : roofMaterial(sets, "clay");
+      roof.side = DoubleSide;
+      return { stone: ashlarMaterial(sets, 1.7), dressed: dressedMaterial(sets), render, oak: oakMaterial(sets, 1, TIMBER_CONTRAST), painted: paintedMaterial(sets), roof };
     }
     // (the library's sets failed: the park's own maps, as before track 4)
     const plaster = parkMaterial(pickSet(all, "Plaster003"), 0.35, { useColor: false, vertexColors: true, color: new Color(spec.plaster), normalScale: 0.5 });
     const stone = parkMaterial(pickSet(all, "Concrete034"), 0.5, { vertexColors: true, color: new Color("#efe6d6"), normalScale: 0.6 });
     const wood = parkMaterial(pickSet(all, "WoodFloor051"), 1, { vertexColors: true, normalScale: 0.8 });
-    return { stone, dressed: stone, render: plaster, oak: wood, painted: wood };
-  }, [sets, all, spec.plaster]);
-  const roofMat = useMemo(() => parkMaterial(pickSet(all, "RoofingTiles013A"), 1, { color: new Color(spec.tile), normalScale: 1.1, side: DoubleSide }), [all, spec.tile]);
+    const roof = new MeshStandardMaterial({ vertexColors: true, color: new Color(spec.kind === "ticket" ? "#3d4c9a" : "#b8684c"), roughness: 0.85, side: DoubleSide });
+    return { stone, dressed: stone, render: plaster, oak: wood, painted: wood, roof };
+  }, [sets, all, spec.plaster, spec.kind]);
   const clothMat = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: DoubleSide }), []);
   const goodsMat = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.05, side: DoubleSide }), []);
   const board = useMemo(() => boothBoardTexture(spec.title, spec.sub), [spec.title, spec.sub]);
@@ -375,7 +383,7 @@ export function Booth({ all, spec }: { all: Texture[]; spec: BoothSpec }) {
       <mesh geometry={built.stone} material={mats.stone} castShadow receiveShadow />
       <mesh geometry={built.dressed} material={mats.dressed} castShadow receiveShadow />
       <mesh geometry={built.plaster} material={mats.render} castShadow receiveShadow />
-      <mesh geometry={built.roof} material={roofMat} castShadow receiveShadow />
+      <mesh geometry={built.roof} material={mats.roof} castShadow receiveShadow />
       <mesh geometry={built.wood} material={mats.oak} castShadow receiveShadow />
       <mesh geometry={built.painted} material={mats.painted} castShadow receiveShadow />
       <mesh geometry={built.cloth} material={clothMat} castShadow receiveShadow />
