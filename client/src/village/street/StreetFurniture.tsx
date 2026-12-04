@@ -65,9 +65,10 @@ const at = (x: number, z: number, yaw: number, y = 0): Matrix4 =>
  * banner arms, the 16 banners and the banner poles' night pools; and the kiosk's and café's awnings (awnings.ts): six draw calls in all.
  */
 export function StreetFurniture({ root, tier }: { root: Object3D; tier: VillageTier }) {
-  // the street's powder coat and canvas scans (streetSurfaces.ts: the shelter, the signals, the parasols and awnings), while the village is up
+  // the street's powder coat and canvas scans (streetSurfaces.ts: the shelter, the signals, the parasols and awnings), while the village is up.
+  // A layout effect, so the reveal hold is taken before VillageModel's layout effect can mark the village dressed (kept vegetation path).
   const gl = useThree((st) => st.gl);
-  useEffect(() => holdStreetSets(gl), [gl]);
+  useLayoutEffect(() => holdStreetSets(gl), [gl]);
   const trim = useMemo(() => ({ stats: { meshes: 0, trianglesRemoved: 0 } as StreetTrimStats }), []);
   useLayoutEffect(() => {
     const t = trimOldStreetFurniture(root);
