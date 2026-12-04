@@ -334,8 +334,9 @@ export interface TakenFaces {
 }
 
 /** The faces at `taken` in world space with the surface's UVs. `tile` is the set's tile size in metres. */
-export function takeFaces(mesh: Mesh, taken: readonly number[], uvMode: UvMode, tile: number, withColor = false): TakenFaces {
-  const g = mesh.geometry;
+export function takeFaces(mesh: Mesh, taken: readonly number[], uvMode: UvMode, tile: number, withColor = false, geometry: BufferGeometry = mesh.geometry): TakenFaces {
+  // (`geometry`: the one `taken` indexes, when another patch may have swapped the mesh's since: ExteriorDress `applyDress`)
+  const g = geometry;
   const pos = g.getAttribute("position");
   const nor = g.getAttribute("normal");
   const uv = g.getAttribute("uv");

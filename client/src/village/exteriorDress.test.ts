@@ -125,6 +125,25 @@ describe("exterior dress: built in steps, put in at once", () => {
       d.undo();
       expect(cell.geometry).toBe(reindexed);
     }
+    // a patch reordered the cell's triangles before the roof's step (the far one first): the roof is still made from its own two faces,
+    // read on the geometry they were picked on (the swapped one's triangle 0 is the far one: no stray face, no NaN)
+    {
+      const { root, cell } = village();
+      const reordered = cell.geometry.clone();
+      reordered.setIndex([6, 7, 8, 0, 1, 2, 3, 4, 5]);
+      const d = (await applyDress(root, findSplits(root, [ROOF, ceiling((f) => f)]), BOTH, null, {
+        pause: async () => {
+          cell.geometry = reordered;
+        },
+      })) as AppliedDress;
+      const roof = d.added.find((m) => m.name === "dress__roof")!;
+      const pos = roof.geometry.getAttribute("position");
+      expect(pos.count).toBe(6);
+      for (let i = 0; i < pos.count; i++) expect(pos.getX(i)).toBeGreaterThanOrEqual(0), expect(pos.getX(i)).toBeLessThanOrEqual(2);
+      expect(triangles(cell)).toBe(1); // the far triangle stays
+      const left = cell.geometry.index!;
+      expect([left.getX(0), left.getX(1), left.getX(2)]).toEqual([6, 7, 8]);
+    }
     // a patch moved one of the roof's faces away: the roof is made again from the one left
     {
       const { root, cell } = village();

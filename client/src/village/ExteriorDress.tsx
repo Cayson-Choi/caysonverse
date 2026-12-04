@@ -278,7 +278,8 @@ export async function applyDress(root: Object3D, splits: FaceSplit[], sets: Read
     const tile = spec.pbr ? pbrSetInfo(spec.pbr).tileMeters : 1;
     let geometry: BufferGeometry | null = null;
     try {
-      geometry = rule.rebuild!(mergeTaken(faces.map((s) => takeFaces(s.mesh, cur.get(s)!.taken, spec.uv, tile, true).geometry)), { tile });
+      // (from the geometry the faces were picked on: another patch may have swapped the mesh's since)
+      geometry = rule.rebuild!(mergeTaken(faces.map((s) => takeFaces(s.mesh, cur.get(s)!.taken, spec.uv, tile, true, cur.get(s)!.geometry).geometry)), { tile });
     } catch (e) {
       // a rebuild that fails leaves its faces where they are
       console.error(`[exterior dress] ${rule.id}`, e);
@@ -294,11 +295,11 @@ export async function applyDress(root: Object3D, splits: FaceSplit[], sets: Read
     madePlain.get(s)?.geometry.dispose();
     madePlain.delete(s);
     const mat = material(s.rule.surface);
-    const { taken } = cur.get(s)!;
+    const { taken, geometry: from } = cur.get(s)!;
     if (!mat || !taken.length) return;
     const spec = SURFACES[s.rule.surface]!;
     const tile = spec.pbr ? pbrSetInfo(spec.pbr).tileMeters : 1;
-    const faces = takeFaces(s.mesh, taken, spec.uv, tile);
+    const faces = takeFaces(s.mesh, taken, spec.uv, tile, false, from);
     const parasol = s.rule.surface === "parasol";
     const top = s.rule.surface === "terraceTop";
     const geometry = parasol ? terraceParasol(faces.geometry) : top ? terraceTableTop(faces.geometry, tile) : faces.geometry;
