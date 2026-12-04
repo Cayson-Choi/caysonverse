@@ -81,21 +81,20 @@ export function StreetFurniture({ root, tier }: { root: Object3D; tier: VillageT
   }, [root, trim]);
 
   const awnings = useMemo(() => {
-    const geometry = awningGeometry();
-    const material = canvasClothMaterial({ key: "street-awning", roughness: 0.9, tint: [0.9, 0.9, 0.9], glow: AWNING_LOOK.glow });
-    const mesh = new Mesh(geometry, material);
+    const mesh = new Mesh(awningGeometry());
     mesh.name = "street_awnings";
     mesh.raycast = noRaycast; // decoration (the baked awnings were part of the village's look, never a target)
     mesh.matrixAutoUpdate = false;
-    return {
-      mesh,
-      dispose() {
-        geometry.dispose();
-        material.dispose();
-      },
-    };
+    return mesh;
   }, []);
-  useEffect(() => () => awnings.dispose(), [awnings]);
+  // The cloth's material is made, bound to the canvas scan and disposed in one effect: its dispose unbinds it (streetSurfaces.ts), so
+  // one kept from a memo stayed on the 1x1 stand-ins for good after React's dev double effect disposed it (code review 12-05 #2).
+  useLayoutEffect(() => {
+    const material = canvasClothMaterial({ key: "street-awning", roughness: 0.9, tint: [0.9, 0.9, 0.9], glow: AWNING_LOOK.glow });
+    awnings.material = material;
+    return () => material.dispose();
+  }, [awnings]);
+  useEffect(() => () => awnings.geometry.dispose(), [awnings]);
 
   const posts = useMemo(() => {
     const tex = metalTextures();
@@ -178,7 +177,7 @@ export function StreetFurniture({ root, tier }: { root: Object3D; tier: VillageT
       {posts.meshes.map((m) => (
         <primitive key={m.name} object={m} dispose={null} />
       ))}
-      <primitive object={awnings.mesh} dispose={null} />
+      <primitive object={awnings} dispose={null} />
       {/* the banners wait for their print; the posts never do */}
       <Suspense fallback={null}>
         <Banners url={tier === "high" ? STREET_BANNERS_URL : STREET_BANNERS_1K_URL} maxAnisotropy={tier === "high" ? 8 : 4} />

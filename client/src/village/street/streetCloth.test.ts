@@ -199,11 +199,15 @@ describe("canvasClothMaterial's shader", () => {
     expect(shader.uniforms).toHaveProperty("uPcThrough");
     // the night glow lights the albedo from before the night's fade, on the side facing the light
     expect(f.indexOf("vec3 pcAlbedo = diffuseColor.rgb;")).toBeGreaterThan(-1);
-    expect(f.indexOf("vec3 pcAlbedo = diffuseColor.rgb;")).toBeLessThan(f.indexOf("uHouseNight"  , f.indexOf("vec3 pcAlbedo")));
+    expect(f.indexOf("vec3 pcAlbedo = diffuseColor.rgb;")).toBeLessThan(f.indexOf("uHouseNight", f.indexOf("vec3 pcAlbedo")));
     expect(f).toContain("totalEmissiveRadiance += pcAlbedo * ( gl_FrontFacing ? uPcGlowOver : uPcGlowUnder )");
     const u = shader.uniforms as unknown as Record<string, { value: { x: number } }>;
     expect(u.uPcGlowUnder!.value.x).toBeCloseTo(0.05);
     expect(u).toHaveProperty("uPcLit");
+    // the scan's occlusion on the cloth only (the hardware's uv1 is one point), after pcCloth is set
+    expect(f).not.toContain("#include <aomap_fragment>");
+    expect(f).toContain("mix( 1.0, texture2D( aoMap, vAoMapUv ).r, pcCloth )");
+    expect(f.indexOf("vAoMapUv ).r, pcCloth )")).toBeGreaterThan(f.indexOf("pcCloth = step("));
     m.dispose();
   });
 });

@@ -15,7 +15,7 @@
 // cloth from its front edge (the fold over the valance; negative down the valance); w the valance's depth there (the hem's bottom
 // edge is where z = -w). w < 0 marks the hardware (ribs, frame, poles): its paint is the vertex colour, a satin powder coat.
 
-import { Color, DoubleSide, MeshStandardMaterial, Vector3, type Texture } from "three";
+import { Color, DoubleSide, MeshStandardMaterial, ShaderChunk, Vector3, type Texture } from "three";
 import { patchHouseLight } from "../houses/housesPrep";
 import { pbrSetInfo } from "../pbr/pbrLibrary";
 import { litUniform } from "../villageModelPrep";
@@ -38,8 +38,12 @@ export const CANVAS_CLOTH = Object.freeze({
   heather: 0.3,
   /** The weave's relief (1 = the scan's). */
   weave: 0.9,
-  /** Of the light on the canvas's top, how much comes through to its underside (times its own colour). */
-  through: 1.2,
+  /**
+   * Of the key light on the canvas's top, how much comes through to its underside (times its own colour). Acrylic awning canvas lets
+   * through about 20-40 % of what its top reflects (code review 12-05 #5: at 1.2 the undersides read as bright as the sunlit tops;
+   * judged on screen under the parasols at noon and at a 16:30 grazing sun, 0.3-0.45 read as cloth in the sun).
+   */
+  through: 0.4,
   /** The hardware's satin powder coat. */
   hardwareRoughness: 0.42,
 });
@@ -119,6 +123,13 @@ vec3 pcAlbedo = diffuseColor.rgb;`;
 /** The lit windows' and lamps' spill (ClothGlow), on the side facing them, once the village is lit. */
 const CLOTH_GLOW = /* glsl */ `#include <emissivemap_fragment>
 totalEmissiveRadiance += pcAlbedo * ( gl_FrontFacing ? uPcGlowOver : uPcGlowUnder ) * 2.0 * uPcLit;`;
+
+/**
+ * The scan's occlusion on the cloth only (code review 12-05 #4): the hardware's corners all carry uv1 (0, 0) (clothRecords.ts), so its
+ * ambient light was scaled by one texel's arbitrary weave value.
+ */
+const AO_READ = "texture2D( aoMap, vAoMapUv ).r";
+const CLOTH_AO = ShaderChunk.aomap_fragment.replace(AO_READ, `mix( 1.0, ${AO_READ}, pcCloth )`);
 
 const THROUGH_END = /* glsl */ `reflectedLight.directDiffuse += ( gl_FrontFacing ? 0.0 : 1.0 ) * pcCloth * pcThrough * pcTopLit * diffuseColor.rgb * uPcThrough * ( 1.0 - 0.5 * pcBand ) * ( 1.0 - 0.45 * pcHem ) * RECIPROCAL_PI;
 #include <lights_fragment_end>`;
@@ -202,6 +213,7 @@ export function canvasClothMaterial(o: {
         .replace("#include <emissivemap_fragment>", CLOTH_GLOW)
         .replace("#include <roughnessmap_fragment>", CLOTH_ROUGHNESS)
         .replace("#include <normal_fragment_maps>", CLOTH_NORMAL)
+        .replace("#include <aomap_fragment>", CLOTH_AO)
         .replace("float houseSunLit = 1.0;", THROUGH_BEGIN),
     )
       .replace("directLight.color *= houseSunLit;", "pcThrough += directLight.color * max( dot( pcFront, directLight.direction ), 0.0 );\n\t\tdirectLight.color *= houseSunLit;")

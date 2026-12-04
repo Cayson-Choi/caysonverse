@@ -189,16 +189,18 @@ function SignalUnits() {
   useMemo(() => {
     const meanRough = pbrSetInfo(STREET_STEEL).meanOrm?.[1] ?? 0.65;
     const C = SIG_COAT;
-    const paint = bindStreetSet(new StdMaterial({ name: "M_sig_black", color: new Color(C.housing), roughness: C.housingRoughness / meanRough, metalness: 0, side: 2 }), STREET_STEEL, { normal: C.housingPeel });
+    // made only for a mesh still unpainted (the cached scene is painted once: a remount's or React's second run binds nothing new)
+    let paint: Material | null = null;
     gltf.scene.traverse((o) => {
       const mesh = o as Mesh;
       if (!mesh.isMesh || !/sig_black|sig_zinc/.test(mesh.name) || (mesh.userData as { cvPainted?: boolean }).cvPainted) return;
-      let material: Material = paint;
+      let material: Material;
       if (/sig_zinc/.test(mesh.name)) {
         const zinc = (mesh.material as MeshStandardMaterial).clone();
         zinc.roughness = C.zincRoughness / meanRough;
         material = bindStreetSet(zinc, STREET_STEEL, { normal: C.zincRelief });
-      }
+      } else
+        material = paint ??= bindStreetSet(new StdMaterial({ name: "M_sig_black", color: new Color(C.housing), roughness: C.housingRoughness / meanRough, metalness: 0, side: 2 }), STREET_STEEL, { normal: C.housingPeel });
       mesh.geometry = planarMetreUv1(mesh.geometry);
       mesh.material = material;
       (mesh.userData as { cvPainted?: boolean }).cvPainted = true;

@@ -5,8 +5,9 @@
 // powder-coated frame (wall rail, front bar, side arms and rafters), a scalloped valance with its hemmed edge, the panels' seams
 // where the 1.2 m cloth widths are joined: street/canvasCloth.ts draws the weave, the seams, the hem and the sun through the cloth.
 //
-// The baked quads are taken out of the village clone (found by place and by their atlas cell, as streetTrim.ts finds the old posts):
-// the clone's geometry is never edited in place (a copy with a new index), `restore()` puts it back.
+// The baked quads, and the café's old side brackets that stood over the new canvas, are taken out of the village clone (found by place
+// and by their atlas cell, as streetTrim.ts finds the old posts): the clone's geometry is never edited in place (a copy with a new
+// index), `restore()` puts it back.
 
 import { BufferGeometry, Uint16BufferAttribute, Uint32BufferAttribute, Vector3, type BufferAttribute, type Material, type Mesh, type Object3D } from "three";
 import { MATTE, MeshBuilder, lin, type V3 } from "../cafe/meshBuilder";
@@ -34,6 +35,17 @@ export const AWNINGS: readonly Awning[] = [
 
 /** The baked awnings' atlas cell (u0, v0, u1, v1), a hair wider. */
 export const AWNING_CELL = [0.62, 0.245, 0.755, 0.38] as const;
+
+/**
+ * The old café awnings' side brackets, in another cell (one dark paint texel at u 0.352, v 0.508; probed 2026-12-05 from village.glb,
+ * village_lm_21 LM_atlas): a bar 1.07 m long at each end of each café awning, just under the old canopy's top (x 45.53-46.60, y
+ * 3.77-3.80, 10 triangles each). The new canopy runs lower at its outer end (3.53 m at x 45.53): they stood up to 0.25 m over the
+ * cloth, a second frame. Taken out where its corners are all near the awning's top and at one of its two ends (the same cell's paint
+ * elsewhere, the kiosk's sign ledge in the same box, stays).
+ */
+export const AWNING_BRACKET_CELL = [0.345, 0.5, 0.36, 0.516] as const;
+/** A bracket's corners are within this (m) of its awning's top (back.y) and of the awning's end (z0 or z1). */
+export const AWNING_BRACKET_REACH = 0.05;
 
 /** The awnings' look: the atlas's own teal and cream (sRGB), the frame's paint, the sizes (m). */
 export const AWNING_LOOK = Object.freeze({
@@ -147,12 +159,21 @@ export function awningGeometry(list: readonly Awning[] = AWNINGS): BufferGeometr
 const KEEP = /^(village_sky|village_water|village_backdrop|fountain_moon|col__|light__|seat__|inst__)/;
 const va = new Vector3();
 
-function inAwning(x: number, y: number, z: number, list: readonly Awning[]): boolean {
+function inBox(x: number, y: number, z: number, a: Awning): boolean {
   const m = 0.06;
-  return list.some((a) => x > a.front.x - m && x < a.back.x + m && z > a.z0 - m && z < a.z1 + m && y > a.front.y - a.valance - m && y < a.back.y + m);
+  return x > a.front.x - m && x < a.back.x + m && z > a.z0 - m && z < a.z1 + m && y > a.front.y - a.valance - m && y < a.back.y + m;
+}
+const inCell = (u: number, v: number, c: readonly [number, number, number, number]): boolean => u >= c[0] && u <= c[2] && v >= c[1] && v <= c[3];
+/** A corner of an old bracket of `a`: in its box, near its top and at one of its ends. */
+function atBracket(x: number, y: number, z: number, a: Awning): boolean {
+  const r = AWNING_BRACKET_REACH;
+  return inBox(x, y, z, a) && y > a.back.y - r && (Math.abs(z - a.z0) < r || Math.abs(z - a.z1) < r);
 }
 
-/** A copy of the mesh's geometry without the baked awnings' triangles (all three corners in an awning's box and its atlas cell), or null. */
+/**
+ * A copy of the mesh's geometry without the baked awnings' triangles, or null: the canvas (all three corners in an awning's box and
+ * the awnings' atlas cell) and the café's old side brackets (all three in the brackets' cell, at one awning's top and end).
+ */
 export function withoutAwnings(mesh: Mesh, list: readonly Awning[] = AWNINGS): { geometry: BufferGeometry; removed: number } | null {
   const geo = mesh.geometry;
   const pos = geo.getAttribute("position") as BufferAttribute | undefined;
@@ -163,7 +184,6 @@ export function withoutAwnings(mesh: Mesh, list: readonly Awning[] = AWNINGS): {
   const index = geo.index;
   const triCount = index ? index.count / 3 : pos.count / 3;
   const get = (t: number, k: number): number => (index ? index.getX(t * 3 + k) : t * 3 + k);
-  const [u0, v0, u1, v1] = AWNING_CELL;
   const groups = geo.groups.length > 0 ? geo.groups : [{ start: 0, count: triCount * 3, materialIndex: 0 }];
   const kept: number[] = [];
   const newGroups: Array<{ start: number; count: number; materialIndex: number }> = [];
@@ -176,15 +196,16 @@ export function withoutAwnings(mesh: Mesh, list: readonly Awning[] = AWNINGS): {
     const atlas = mats[g.materialIndex ?? 0]?.name === "LM_atlas";
     for (let t = g.start / 3; t < (g.start + g.count) / 3; t++) {
       const c = [get(t, 0), get(t, 1), get(t, 2)];
-      let drop = atlas && t < keepFrom;
-      for (const i of c) {
-        if (!drop) break;
-        const u = uv.getX(i);
-        const v = uv.getY(i);
-        if (u < u0 || u > u1 || v < v0 || v > v1) drop = false;
-        else {
-          va.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
-          if (!inAwning(va.x, va.y, va.z, list)) drop = false;
+      let drop = false;
+      if (atlas && t < keepFrom) {
+        // the cell first (cheap), the world places only for a triangle in one
+        const canvas = c.every((i) => inCell(uv.getX(i), uv.getY(i), AWNING_CELL));
+        const bracket = !canvas && c.every((i) => inCell(uv.getX(i), uv.getY(i), AWNING_BRACKET_CELL));
+        if (canvas || bracket) {
+          const w = c.map((i) => va.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld).toArray() as [number, number, number]);
+          drop = canvas
+            ? w.every(([x, y, z]) => list.some((a) => inBox(x, y, z, a)))
+            : list.some((a) => w.every(([x, y, z]) => atBracket(x, y, z, a)));
         }
       }
       if (drop) {

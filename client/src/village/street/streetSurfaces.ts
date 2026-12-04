@@ -6,11 +6,13 @@
 //  - fabric_upholstery (ambientCG Fabric030): a fine plain weave (about 1 mm threads), for the parasols' and awnings' canvas.
 // A material is bound at once with 1x1 stand-ins in the same slots and on the same UV channel as the set's maps (its program is
 // compiled before the plaza is revealed, VillageScene EntryReveal), and the set's textures replace them when they arrive: a texture
-// swap of the same kind and channel never recompiles. The sets are held (lots/lotTextures holdPbrSet) while the village is up.
+// swap of the same kind and channel never recompiles. The sets are held (lots/lotTextures holdPbrSet) while the village is up, and the
+// entry's reveal waits until both are on (or failed): a load hold (game/loadTracker) from their start until then.
 
 import { DataTexture, NoColorSpace, RGBAFormat, RepeatWrapping, SRGBColorSpace, UnsignedByteType, Vector2, type MeshStandardMaterial, type Texture, type WebGLRenderer } from "three";
 import { pbrNormalScaleY, pbrSetCached, pbrSetInfo, pbrTextures, type PbrSet, type PbrTier } from "../pbr/pbrLibrary";
 import { holdPbrSet, letGoPbrSet, pbrSetHolders } from "../lots/lotTextures";
+import { loadTracker } from "../../game/loadTracker";
 
 export const STREET_STEEL = "steel_painted";
 export const STREET_FABRIC = "fabric_upholstery";
@@ -139,13 +141,19 @@ export const STREET_KEEP_MS = 3000;
 interface StreetHold {
   free: Map<StreetSetId, boolean>;
   timer: ReturnType<typeof setTimeout> | null;
+  /** The entry's load hold: released once every set is on its materials or failed, or when the session ends. */
+  loading: () => void;
 }
 let session: StreetHold | null = null;
 
+/** The load hold's label (game/loadTracker: the reveal waits for it). */
+export const STREET_LOAD_LABEL = "street-sets";
+
 /**
- * Hold the street sets while the village is up (call from an effect; returns the let-go). The first holder starts the loads; the last
- * one's going, STREET_KEEP_MS later, puts every bound material back on its stand-ins and lets the sets go (freed when this hold brought
- * them in and nobody else holds them, never a set others keep loaded without holding it).
+ * Hold the street sets while the village is up (call from an effect; returns the let-go). The first holder starts the loads and holds
+ * the entry's reveal until both sets are on the bound materials (their transcode and the swap from the stand-ins, not only the files:
+ * code review 12-05 #3) or failed; the last one's going, STREET_KEEP_MS later, puts every bound material back on its stand-ins and lets
+ * the sets go (freed when this hold brought them in and nobody else holds them, never a set others keep loaded without holding it).
  */
 export function holdStreetSets(gl: WebGLRenderer): () => void {
   holds++;
@@ -155,8 +163,12 @@ export function holdStreetSets(gl: WebGLRenderer): () => void {
     clearTimeout(now.timer);
     now.timer = null;
   } else if (!now) {
-    const s: StreetHold = { free: new Map(), timer: null };
+    const s: StreetHold = { free: new Map(), timer: null, loading: loadTracker.hold(STREET_LOAD_LABEL) };
     session = s;
+    let waiting = STREET_SET_IDS.length;
+    const settled = () => {
+      if (--waiting === 0) s.loading();
+    };
     for (const id of STREET_SET_IDS) {
       s.free.set(id, !pbrSetCached(id, STREET_SET_TIER) || pbrSetHolders(id, STREET_SET_TIER) > 0);
       holdPbrSet(id, STREET_SET_TIER, gl)
@@ -165,7 +177,8 @@ export function holdStreetSets(gl: WebGLRenderer): () => void {
           loaded.set(id, set);
           for (const b of bindings.get(id) ?? []) apply(b, set);
         })
-        .catch((e: unknown) => console.warn(`[street] ${id} not loaded: the street keeps its plain surfaces`, e));
+        .catch((e: unknown) => console.warn(`[street] ${id} not loaded: the street keeps its plain surfaces`, e))
+        .finally(settled);
     }
   }
   let held = true;
@@ -178,6 +191,7 @@ export function holdStreetSets(gl: WebGLRenderer): () => void {
     s.timer = setTimeout(() => {
       if (session !== s || holds > 0) return;
       session = null;
+      s.loading();
       for (const id of STREET_SET_IDS) {
         for (const b of bindings.get(id) ?? []) revert(b);
         loaded.delete(id);
