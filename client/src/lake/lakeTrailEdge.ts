@@ -13,8 +13,12 @@ import { BufferAttribute, BufferGeometry, Uint16BufferAttribute, Uint32BufferAtt
 export const RIM_TINT: readonly [number, number, number] = [0.5, 0.64, 0.3];
 /** The packed centre's factor (a little lighter than the baked colour). */
 export const CENTRE_TINT: readonly [number, number, number] = [1.08, 1.06, 1.0];
-/** How far (m) the rim wanders along its normal: noise in [-0.1, +0.32] (mostly out over the grass, a little in). */
-export const RIM_WANDER: readonly [number, number] = [-0.1, 0.32];
+/**
+ * How far (m) the rim wanders along its normal: noise in [0, +0.32], out over the ground beside it only. Never in: that ground (the lawn,
+ * the mud) is cut to the trail's own outline, so a rim pulled inward opened a see-through sliver between the two (review 2026-12-04: the
+ * white sliver at the trail's entry beside the 케이슨 낚시터 sign, and 4-15 cm cracks where the gravel meets the mud round the lake).
+ */
+export const RIM_WANDER: readonly [number, number] = [0, 0.32];
 /** The trail's mouth at the sidewalk: vertices nearer than this x (m) keep their place (the paving's curb cuts the dirt there). */
 export const MOUTH_X = 40.5;
 /**

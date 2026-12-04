@@ -193,6 +193,13 @@ describe("the lake trail's worn edge", () => {
     expect(c.getY(4) / c.getX(4)).toBeGreaterThan(c.getY(1 * 6 + 3) / c.getX(1 * 6 + 3));
     expect(p.getX(0)).toBeCloseTo(39, 6); // the mouth stays
     expect(p.getZ(4)).not.toBeCloseTo(-1.5, 3); // the rim wanders
+    // ... but only outward, over the grass: never into the dirt's own outline (the lawn's hole is cut to it: a see-through sliver)
+    for (let i = 0; i < p.count; i++) {
+      const x0 = pos[i * 3]!, z0 = pos[i * 3 + 2]!;
+      if (!(x0 === 44 || Math.abs(z0) === 1.5) || x0 <= 40.5) continue;
+      const inside = p.getX(i) < 44 - 1e-6 && Math.abs(p.getZ(i)) < 1.5 - 1e-6;
+      expect(inside, `vertex ${i} (${x0}, ${z0})`).toBe(false);
+    }
     expect(noise2(3.3, 4.4)).toBeGreaterThanOrEqual(0);
   });
 });

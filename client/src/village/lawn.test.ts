@@ -284,6 +284,64 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     m.dispose();
   });
 
+  it("a switch never frees maps 케이슨랜드's lawn still draws; the last let-go frees them; a load the gone village asked for is not put on", async () => {
+    vi.resetModules();
+    const L = await import("./lawn");
+    const m = new MeshBasicMaterial({ map: new Texture() });
+    L.bindLawnMaterial(m, LAWN.fallbackTileM);
+    // the village on low: the 1K maps on its lawns, and the park's own lawn drawing them too
+    const lite = (await L.loadLawnMaps(gl, "1k"))!;
+    L._activateLawnForTests(lite);
+    const freed: string[] = [];
+    lite.albedo.addEventListener("dispose", () => freed.push("1k albedo"));
+    const letGo = L.holdLawnMaps(lite);
+    // the 2K tier goes on the lawns: the 1K albedo stays (the park draws it), and so does its cache (no new fetch, no suspense)
+    const rich = (await L.loadLawnMaps(gl, "2k"))!;
+    L._activateLawnForTests(rich);
+    expect(m.map).toBe(rich.albedo);
+    expect(freed).toEqual([]);
+    expect(L.loadLawnMaps(gl, "1k")).toBe(L.loadLawnMaps(gl, "1k"));
+    expect(await L.loadLawnMaps(gl, "1k")).toBe(lite);
+    // the visit ends: now it goes (twice is once)
+    letGo();
+    letGo();
+    expect(freed).toEqual(["1k albedo"]);
+    // held, retired, then the lawns' again before the let-go: kept
+    const lite2 = (await L.loadLawnMaps(gl, "1k"))!;
+    expect(lite2).not.toBe(lite);
+    lite2.albedo.addEventListener("dispose", () => freed.push("1k albedo again"));
+    const letGo2 = L.holdLawnMaps(lite2);
+    L._activateLawnForTests(lite2);
+    const rich2 = (await L.loadLawnMaps(gl, "2k"))!;
+    L._activateLawnForTests(rich2);
+    L._activateLawnForTests(lite2);
+    letGo2();
+    expect(freed).toEqual(["1k albedo"]);
+    expect(m.map).toBe(lite2.albedo);
+    // the review's case: the village asks for 2K and is gone (into the park) before it arrives: the lawns keep 1K, nothing is freed
+    vi.resetModules();
+    const L2 = await import("./lawn");
+    const m2 = new MeshBasicMaterial({ map: new Texture() });
+    L2.bindLawnMaterial(m2, LAWN.fallbackTileM);
+    const low = (await L2.ensureLawn(gl, "1k"))!;
+    expect(m2.map).toBe(low.albedo);
+    const gone: string[] = [];
+    low.albedo.addEventListener("dispose", () => gone.push("1k albedo"));
+    const late = L2.ensureLawn(gl, "2k");
+    L2.forgetLawnWish("2k");
+    expect(await late).not.toBeNull();
+    expect(m2.map).toBe(low.albedo);
+    expect(gone).toEqual([]);
+    // a forget for another tier changes nothing: the village back on 2K puts it on
+    L2.forgetLawnWish("1k");
+    const back = (await L2.ensureLawn(gl, "2k"))!;
+    expect(m2.map).toBe(back.albedo);
+    L2._activateLawnForTests(null);
+    L._activateLawnForTests(null);
+    m.dispose();
+    m2.dispose();
+  });
+
   it("the light tier's lawn (phones): its own defines and program key; a switch recompiles every bound lawn, once", () => {
     const m = lawn();
     bindLawnMaterial(m, LAWN.fallbackTileM);

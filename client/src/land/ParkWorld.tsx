@@ -62,7 +62,7 @@ import { buildFountainStone, createStoneFountainWater } from "../village/fountai
 import { STAR_FOUNTAIN, STAR_SPOUTS } from "../village/fountain/fountainDesigns";
 import { LAMP_GLOBE, flagstoneRing, victorianLampGeometry } from "../village/lots/gateDress";
 import { pbrTextures, pbrTierFor } from "../village/pbr/pbrLibrary";
-import { loadLawnMaps, retryFailedLawnMaps } from "../village/lawn";
+import { holdLawnMaps, loadLawnMaps, retryFailedLawnMaps } from "../village/lawn";
 import { PARK_LAWN_COLOR, parkLawnMaterial } from "./parkLawn";
 import { ParkVillageView } from "./ParkVillageView";
 import { ParkGateLot } from "./ParkGateLot";
@@ -152,6 +152,8 @@ function Ground({ all, tier }: { all: Texture[]; tier: VillageTier }) {
   const maps = use(loadLawnMaps(gl, lawnTier));
   const lawn = useMemo(() => parkLawnMaterial(maps), [maps]);
   useEffect(() => () => lawn.dispose(), [lawn]);
+  // the maps stay for the visit: a quality switch in the village's lawns never frees what this lawn draws (lawn.ts holdLawnMaps)
+  useEffect(() => (maps ? holdLawnMaps(maps) : undefined), [maps]);
   useEffect(() => () => retryFailedLawnMaps(lawnTier), [lawnTier]);
   const grass = lawn.material;
   // the sunny lime lawn cools to a dark moonlit green with the night (the village's lawns do the same: GROUND_GRADE_NIGHT)

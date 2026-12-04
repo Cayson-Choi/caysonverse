@@ -94,8 +94,9 @@ export function trimGeometry(
 
 /**
  * The village lawn's triangles that only straddle the lake zone's edge stayed ("wholly" inside drops none of them) and slope up to 0.8 m over the
- * lake lawn near its south-east corner: a lighter / darker wedge cut across the meadow. A village lawn triangle whose centre is in the lake
- * lawn's footprint goes too (the lake ground covers it).
+ * lake lawn near its south-east corner: a lighter / darker wedge cut across the meadow. Without the lake lawn's height (no `lawnTop`: the
+ * greybox's seam) a village lawn triangle whose centre is in the lake lawn's footprint goes too (the lake ground covers it); with it the
+ * triangle is cut at the outline instead (sinkUnderLake: the centre rule took the tips of 7 m triangles outside it).
  */
 const VILLAGE_LAWN = /^village_lm_[0-9]+_[0-9]+$/;
 const LAKE_LAWN: SeamRect = { minX: 95.5, maxX: 190, minZ: -70, maxZ: 46.5 };
@@ -118,12 +119,40 @@ const SINK_CLEAR = 0.06;
 export const SEAM_UNCOVERED_MOVE = 0.03;
 /** A vertex this close (m) to a cut line is on it. */
 const ON_LINE = 1e-4;
+/** An inside piece standing this much (m) over the lake's lawn once sunk is taken out (only the bank's ends: elsewhere the two meet); the apron
+ * below closes the step that leaves at the outline. */
+const SEAM_STANDS = 0.1;
+/**
+ * The apron: a step (m) of the lawn's edge over the lake's lawn it closes; its slope (rise over run: about 31 degrees, a little under the
+ * winter noon sun's height, so it casts no hard shadow of its own on the meadow) and the farthest it runs (m); its march (m).
+ */
+const APRON_STEP = 0.01;
+const APRON_SLOPE = 0.6;
+const APRON_MAX = 6;
+const APRON_MARCH = 0.05;
+/** The apron's corners along its edge at most this far apart (m): each finds its own foot, so the strip follows the step as it changes. */
+const APRON_SEGMENT = 0.5;
+/** Rings of the apron from its edge to its foot (it follows the village's own ground and the lake's lawn on its way down). */
+const APRON_RINGS = 6;
+/** Within this (m) over the lake's lawn the apron is the lake's lawn: it goes just under it (no fight for the same pixels). */
+const APRON_MEETS = 0.05;
+/** An edge shorter than this (m) is none (the lawn's degenerate triangles: two copies of a corner a hair apart). */
+const APRON_TINY = 1e-3;
+/** Strips' ends this close (m) meet at one corner. */
+const APRON_JOIN = 0.005;
+/** Round an outside corner of the lawn's edge the apron turns in steps of at most this (radians: 15 degrees). */
+const APRON_FAN = Math.PI / 12;
+/** The village lawn's own height (its original triangles near the outline) is looked up in buckets this big (m). */
+const RAW_CELL = 2;
 
 export interface SeamedLawn {
   geometry: BufferGeometry;
   /** Triangles cut at the outline, and corners sunk. */
   clipped: number;
   sunk: number;
+  /** Inside pieces still over the lake's lawn once sunk (taken out), and the apron's triangles. */
+  dropped: number;
+  apron: number;
 }
 
 /**
@@ -259,10 +288,13 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
       for (let k = 1; k + 1 < p.length; k++) into.push(p[0]!, p[k]!, p[k + 1]!);
     }
   }
-  // the corners that may sink: strictly inside the outline and in no triangle that is not (never one an outside piece shares)
-  const fixed = new Set(keep);
-  const need = new Map<number, number>();
-  const cap = new Map<number, number>();
+  // the corners that may sink: strictly inside the outline and in no triangle that is not (never one an outside piece shares). Keyed by
+  // position, not index: the lawn splits a corner into copies (its light map's seams), and every copy must sink the same (review
+  // 2026-12-04: copies sinking 0.5 m and 4 m opened cracks along the shared edge)
+  const at = (i: number): string => `${Math.round(xs[i]! * 1e4)},${Math.round(ys[i]! * 1e4)},${Math.round(zs[i]! * 1e4)}`;
+  const fixed = new Set(keep.map(at));
+  const need = new Map<string, number>();
+  const cap = new Map<string, number>();
   const tri = [0, 0, 0];
   const ins = [false, false, false];
   const wts = [0, 0, 0];
@@ -270,7 +302,7 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
     let any = false;
     for (let k = 0; k < 3; k++) {
       tri[k] = inner[t + k]!;
-      ins[k] = !fixed.has(tri[k]!) && strictlyIn(xs[tri[k]!]!, zs[tri[k]!]!);
+      ins[k] = !fixed.has(at(tri[k]!)) && strictlyIn(xs[tri[k]!]!, zs[tri[k]!]!);
       any ||= ins[k]!;
     }
     if (!any) continue;
@@ -290,21 +322,271 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
       const h = top(x, z);
       if (h === null) {
         // the lake's lawn does not cover this point: it may not visibly move
-        for (let k = 0; k < 3; k++) if (ins[k]) cap.set(tri[k]!, Math.min(cap.get(tri[k]!) ?? Infinity, SEAM_UNCOVERED_MOVE / wIn));
+        for (let k = 0; k < 3; k++) if (ins[k]) cap.set(at(tri[k]!), Math.min(cap.get(at(tri[k]!)) ?? Infinity, SEAM_UNCOVERED_MOVE / wIn));
         continue;
       }
       const rise = y - h + SINK_CLEAR;
-      if (rise > 0) for (let k = 0; k < 3; k++) if (ins[k]) need.set(tri[k]!, Math.max(need.get(tri[k]!) ?? 0, Math.min(rise / wIn, SINK_MAX)));
+      if (rise > 0) for (let k = 0; k < 3; k++) if (ins[k]) need.set(at(tri[k]!), Math.max(need.get(at(tri[k]!)) ?? 0, Math.min(rise / wIn, SINK_MAX)));
     }
   }
   const sink = new Map<number, number>();
-  for (const [i, d] of need) {
-    const s = Math.min(d, cap.get(i) ?? Infinity);
+  for (let i = 0; i < xs.length; i++) {
+    const k = at(i);
+    const d = need.get(k);
+    if (d === undefined) continue;
+    const s = Math.min(d, cap.get(k) ?? Infinity);
     if (s > 0) sink.set(i, s);
   }
-  // cut but nothing to sink: the pieces would draw just what was there
-  if (sink.size === 0) return null;
-  // the copy: every attribute with the new corners (interpolated along their edge: the pieces draw what their triangle drew)
+  // an inside piece still standing over the lake's lawn once sunk goes: it hangs from a corner ON the outline where the village stands
+  // far over the lake ground (the bank at x 112 is 3 m high, the lake's ground 0.8 m: its east face was a slanted sheet over the lake);
+  // the apron below closes that step instead
+  const after = (i: number): number => ys[i]! - (sink.get(i) ?? 0);
+  const drawn: number[] = [...keep];
+  let dropped = 0;
+  for (let t = 0; t < inner.length; t += 3) {
+    let stands = false;
+    for (const [u, w] of SINK_SAMPLES) {
+      const a = inner[t]!, b = inner[t + 1]!, c = inner[t + 2]!;
+      const wa = 1 - u - w;
+      const x = wa * xs[a]! + u * xs[b]! + w * xs[c]!, z = wa * zs[a]! + u * zs[b]! + w * zs[c]!;
+      const h = top(x, z);
+      if (h !== null && wa * after(a) + u * after(b) + w * after(c) > h + SEAM_STANDS) {
+        stands = true;
+        break;
+      }
+    }
+    if (stands) dropped++;
+    else drawn.push(inner[t]!, inner[t + 1]!, inner[t + 2]!);
+  }
+  // the apron: where the lawn's edge lies ON the outline over the lake's lawn (nothing of it continues inside: the bank's ends at the
+  // north-west and south-west corners, up to 2.5 m over the lake ground), a strip from that edge down into the lake meadow until it is
+  // under the lake's lawn, no higher than APRON_SLOPE down from the edge nor than the village's own ground there (the
+  // bank's east face goes down to the meadow in a metre: the apron is that face; its ridge runs on into the lake at 3 m: the apron is a
+  // hipped end at APRON_SLOPE). The bank's end slopes into the meadow instead of ending in the air (see-through under it, its underside
+  // seen from the lake). An open edge only partly on the outline is closed where it is (review 2026-12-04: the ridge's edge x 112, z 45.5
+  // to 50.5, half of it over the lake: the white triangle by the trees).
+  const onOutline = (x: number, z: number): boolean => inCut(x, z) && !strictlyIn(x, z);
+  const count0 = xs.length;
+  // the apron's corners (from count0 on): each its attributes' source, an edge's two ends and where along it
+  const extra: Array<readonly [number, number, number]> = [];
+  const apron: number[] = [];
+  {
+    // the village lawn's own height near the outline (its original triangles, before any cut or sink): the highest over a point
+    const raw = new Map<number, number[]>();
+    const bucket = (x: number, z: number): number => Math.floor(x / RAW_CELL) * 100003 + Math.floor(z / RAW_CELL);
+    for (let t = 0; t < triCount; t++) {
+      const a = corner(t, 0), b = corner(t, 1), c = corner(t, 2);
+      if (!near(a, b, c)) continue;
+      const x0 = Math.floor(Math.min(xs[a]!, xs[b]!, xs[c]!) / RAW_CELL), x1 = Math.floor(Math.max(xs[a]!, xs[b]!, xs[c]!) / RAW_CELL);
+      const z0 = Math.floor(Math.min(zs[a]!, zs[b]!, zs[c]!) / RAW_CELL), z1 = Math.floor(Math.max(zs[a]!, zs[b]!, zs[c]!) / RAW_CELL);
+      for (let cx = x0; cx <= x1; cx++)
+        for (let cz = z0; cz <= z1; cz++) {
+          const k = cx * 100003 + cz;
+          const list = raw.get(k);
+          if (list) list.push(a, b, c);
+          else raw.set(k, [a, b, c]);
+        }
+    }
+    const rawTop = (x: number, z: number): number | null => {
+      const list = raw.get(bucket(x, z));
+      if (!list) return null;
+      let best: number | null = null;
+      for (let k = 0; k < list.length; k += 3) {
+        const a = list[k]!, b = list[k + 1]!, c = list[k + 2]!;
+        const e1x = xs[b]! - xs[a]!, e1z = zs[b]! - zs[a]!, e2x = xs[c]! - xs[a]!, e2z = zs[c]! - zs[a]!;
+        const den = e1x * e2z - e2x * e1z;
+        if (Math.abs(den) < 1e-9) continue;
+        const px = x - xs[a]!, pz = z - zs[a]!;
+        const u = (px * e2z - e2x * pz) / den, w = (e1x * pz - px * e1z) / den;
+        if (u < -1e-5 || w < -1e-5 || u + w > 1 + 1e-5) continue;
+        const y = ys[a]! + u * (ys[b]! - ys[a]!) + w * (ys[c]! - ys[a]!);
+        if (best === null || y > best) best = y;
+      }
+      return best;
+    };
+    const edges = new Map<string, number>();
+    const ek = (a: number, b: number): string => {
+      const p = at(a), q = at(b);
+      return p < q ? `${p}|${q}` : `${q}|${p}`;
+    };
+    for (let t = 0; t < drawn.length; t += 3)
+      for (let k = 0; k < 3; k++) {
+        const e = ek(drawn[t + k]!, drawn[t + ((k + 1) % 3)]!);
+        edges.set(e, (edges.get(e) ?? 0) + 1);
+      }
+    // a point along an edge (its ends as they are), one corner per position
+    const tops = new Map<string, number>();
+    const pointOn = (a: number, b: number, t: number): number => {
+      if (t <= 1e-6) return a;
+      if (t >= 1 - 1e-6) return b;
+      const x = xs[a]! + t * (xs[b]! - xs[a]!), y = after(a) + t * (after(b) - after(a)), z = zs[a]! + t * (zs[b]! - zs[a]!);
+      const key = `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`;
+      let i = tops.get(key);
+      if (i === undefined) {
+        i = xs.length;
+        xs.push(x);
+        ys.push(y);
+        zs.push(z);
+        extra.push([a, b, t]);
+        tops.set(key, i);
+      }
+      return i;
+    };
+    const sourceOf = (i: number): readonly [number, number, number] => (i < count0 ? [i, i, 0] : extra[i - count0]!);
+    const flat = (i: number): string => `${Math.round(xs[i]! * 1e3)},${Math.round(zs[i]! * 1e3)}`;
+    // the outline's lines change only at the holes' sides: an edge along x (z) is on it, or not, between two of their z (x)
+    const xLines = cut.flatMap((r) => [r.minX, r.maxX]), zLines = cut.flatMap((r) => [r.minZ, r.maxZ]);
+    const stepAt = (i: number, nx: number, nz: number): number | null => {
+      const h = top(xs[i]! + nx * 0.02, zs[i]! + nz * 0.02);
+      return h === null ? null : after(i) - h;
+    };
+    // the strips: two top corners, their inward normal; and at each top corner the strips that meet there with the direction their edge
+    // leaves it. A corner is the strips' ends within APRON_JOIN of each other (the lawn's corners sit a millimetre or so off the outline's
+    // lines: an edge along x 112 ends at z 45.501, the one along z 45.5 at x 112.000)
+    const strips: Array<{ p: number; q: number; nx: number; nz: number }> = [];
+    const meets: Array<{ x: number; z: number; list: Array<{ s: number; i: number; ex: number; ez: number }> }> = [];
+    const meetCells = new Map<string, number[]>();
+    const meetAt = (i: number): Array<{ s: number; i: number; ex: number; ez: number }> => {
+      const x = xs[i]!, z = zs[i]!;
+      const cx = Math.floor(x / APRON_JOIN), cz = Math.floor(z / APRON_JOIN);
+      for (let a = -1; a <= 1; a++)
+        for (let b = -1; b <= 1; b++)
+          for (const g of meetCells.get(`${cx + a},${cz + b}`) ?? []) if (Math.hypot(meets[g]!.x - x, meets[g]!.z - z) <= APRON_JOIN) return meets[g]!.list;
+      const g = meets.length;
+      meets.push({ x, z, list: [] });
+      const key = `${cx},${cz}`;
+      const cell = meetCells.get(key);
+      if (cell) cell.push(g);
+      else meetCells.set(key, [g]);
+      return meets[g]!.list;
+    };
+    for (let t = 0; t < drawn.length; t += 3)
+      for (let k = 0; k < 3; k++) {
+        const a = drawn[t + k]!, b = drawn[t + ((k + 1) % 3)]!;
+        if (edges.get(ek(a, b)) !== 1) continue;
+        const ex = xs[b]! - xs[a]!, ez = zs[b]! - zs[a]!;
+        const el = Math.hypot(ex, ez);
+        if (el < APRON_TINY) continue;
+        const alongZ = Math.abs(ex) < ON_LINE, alongX = Math.abs(ez) < ON_LINE;
+        if (!alongZ && !alongX) continue;
+        const ts = [0, 1];
+        for (const v of alongZ ? zLines : xLines) {
+          const u = (v - (alongZ ? zs[a]! : xs[a]!)) / (alongZ ? ez : ex);
+          if (u > 1e-6 && u < 1 - 1e-6) ts.push(u);
+        }
+        ts.sort((u, v) => u - v);
+        for (let j = 0; j + 1 < ts.length; j++) {
+          const t0 = ts[j]!, t1 = ts[j + 1]!;
+          if ((t1 - t0) * el < APRON_TINY) continue;
+          const mx = xs[a]! + ((t0 + t1) / 2) * ex, mz = zs[a]! + ((t0 + t1) / 2) * ez;
+          if (!onOutline(mx, mz)) continue;
+          // into the lake ground: the side of the edge strictly inside the outline
+          let nx = ez / el, nz = -ex / el;
+          if (!strictlyIn(mx + nx * 0.01, mz + nz * 0.01)) {
+            nx = -nx;
+            nz = -nz;
+            if (!strictlyIn(mx + nx * 0.01, mz + nz * 0.01)) continue;
+          }
+          const n = Math.max(1, Math.ceil(((t1 - t0) * el) / APRON_SEGMENT));
+          const pts: number[] = [];
+          for (let m = 0; m <= n; m++) pts.push(pointOn(a, b, t0 + ((t1 - t0) * m) / n));
+          for (let m = 0; m < n; m++) {
+            const p = pts[m]!, q = pts[m + 1]!;
+            // the step anywhere along the piece (the lake's lawn need not be straight between its ends)
+            let step = Math.max(stepAt(p, nx, nz) ?? 0, stepAt(q, nx, nz) ?? 0);
+            for (let u = 0.25; u < 1; u += 0.25) {
+              const h = top(xs[p]! + u * (xs[q]! - xs[p]!) + nx * 0.02, zs[p]! + u * (zs[q]! - zs[p]!) + nz * 0.02);
+              if (h !== null) step = Math.max(step, after(p) + u * (after(q) - after(p)) - h);
+            }
+            if (step <= APRON_STEP) continue;
+            const si = strips.length;
+            strips.push({ p, q, nx, nz });
+            const dx = xs[q]! - xs[p]!, dz = zs[q]! - zs[p]!;
+            for (const [i, sx, sz] of [[p, dx, dz], [q, -dx, -dz]] as const) meetAt(i).push({ s: si, i, ex: sx, ez: sz });
+          }
+        }
+      }
+    // the run down from a top corner in a direction (one per corner and direction: the strips either side of it share it): as far as
+    // APRON_SLOPE takes the step there under the lake's lawn (at most APRON_MAX, never past the outline); its rings never over the line
+    // at APRON_SLOPE nor the village's own ground (the bank's east face: the run is that face), and just under the lake's lawn where they
+    // meet it
+    const runs = new Map<string, number[]>();
+    const runOf = (i: number, dx: number, dz: number): number[] => {
+      const key = `${flat(i)}|${Math.round(dx * 1e3)},${Math.round(dz * 1e3)}`;
+      const had = runs.get(key);
+      if (had) return had;
+      const y0 = after(i);
+      const edge = top(xs[i]! + dx * 0.02, zs[i]! + dz * 0.02);
+      let reach = 0;
+      while (reach + APRON_MARCH <= APRON_MAX + 1e-9 && inCut(xs[i]! + dx * (reach + APRON_MARCH), zs[i]! + dz * (reach + APRON_MARCH))) reach += APRON_MARCH;
+      const end = Math.max(Math.min(APRON_MARCH, reach), Math.min(reach, (Math.max(0, y0 - (edge ?? y0)) + SINK_CLEAR) / APRON_SLOPE));
+      const ring: number[] = [];
+      let last = edge;
+      for (let k = 1; k <= APRON_RINGS; k++) {
+        const r = (end * k) / APRON_RINGS;
+        const x = xs[i]! + dx * r, z = zs[i]! + dz * r;
+        const h: number | null = top(x, z) ?? last;
+        last = h;
+        let y = Math.min(y0 - APRON_SLOPE * r, rawTop(x, z) ?? Infinity);
+        if (h !== null && (y <= h + APRON_MEETS || k === APRON_RINGS)) y = Math.min(y, h - SINK_CLEAR);
+        ring.push(xs.length);
+        xs.push(x);
+        ys.push(y);
+        zs.push(z);
+        extra.push(sourceOf(i));
+      }
+      runs.set(key, ring);
+      return ring;
+    };
+    // every apron triangle faces up as the lawn does (its corners counter-clockwise seen from above; an upright one as it comes)
+    const face = (a: number, b: number, c: number): void => {
+      const w = (zs[b]! - zs[a]!) * (xs[c]! - xs[a]!) - (xs[b]! - xs[a]!) * (zs[c]! - zs[a]!);
+      if (w < -1e-9) apron.push(a, c, b);
+      else apron.push(a, b, c);
+    };
+    const between = (u: number[], v: number[]): void => {
+      for (let k = 0; k < APRON_RINGS; k++) {
+        if (u[k] !== v[k]) face(u[k]!, v[k]!, v[k + 1]!);
+        face(u[k]!, v[k + 1]!, u[k + 1]!);
+      }
+    };
+    // each strip runs down its own inward normal
+    for (const { p, q, nx, nz } of strips) between([p, ...runOf(p, nx, nz)], [q, ...runOf(q, nx, nz)]);
+    // an outside corner of the lawn's edge (the bank's end: the lake ground wraps round it) is rounded: a fan of runs turning from one
+    // strip's normal to the other's, so the end slopes down all round (the south side's long run at APRON_SLOPE turning into the east
+    // face's short one). An inside corner (one strip's edge leaves it into the other's lake side) needs none: the two strips cross.
+    for (const { list } of meets) {
+      const seen: Array<{ nx: number; nz: number; i: number; ex: number; ez: number }> = [];
+      for (const m of list) {
+        const st = strips[m.s]!;
+        if (!seen.some((o) => o.nx * st.nx + o.nz * st.nz > 0.999)) seen.push({ nx: st.nx, nz: st.nz, i: m.i, ex: m.ex, ez: m.ez });
+      }
+      for (let a = 0; a < seen.length; a++)
+        for (let b = a + 1; b < seen.length; b++) {
+          const A = seen[a]!, B = seen[b]!;
+          if (A.nx * B.ex + A.nz * B.ez > 1e-6 || B.nx * A.ex + B.nz * A.ez > 1e-6) continue;
+          const cos = Math.max(-1, Math.min(1, A.nx * B.nx + A.nz * B.nz));
+          const phi = Math.acos(cos);
+          if (phi < 1e-3 || Math.PI - phi < 1e-3) continue;
+          const n = Math.max(1, Math.ceil(phi / APRON_FAN));
+          let prev = [A.i, ...runOf(A.i, A.nx, A.nz)];
+          for (let k = 1; k <= n; k++) {
+            const t = k / n;
+            const wa = Math.sin((1 - t) * phi) / Math.sin(phi), wb = Math.sin(t * phi) / Math.sin(phi);
+            const dx = wa * A.nx + wb * B.nx, dz = wa * A.nz + wb * B.nz;
+            const l = Math.hypot(dx, dz);
+            // the last is the other strip's own run (its corner may sit a millimetre off this one's)
+            const next = k === n ? [B.i, ...runOf(B.i, B.nx, B.nz)] : [A.i, ...runOf(A.i, dx / l, dz / l)];
+            between(prev, next);
+            prev = next;
+          }
+        }
+    }
+  }
+  // cut but nothing to sink, drop or close: the pieces would draw just what was there
+  if (sink.size === 0 && dropped === 0 && apron.length === 0) return null;
+  // the copy: every attribute with the new corners (interpolated along their edge: the pieces draw what their triangle drew) and the
+  // apron's (its edge point's, the foot its top corner's)
   const count = xs.length;
   const out = new BufferGeometry();
   sources.forEach((src, n) => {
@@ -316,6 +598,10 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
       const i = src.count + e;
       for (let k = 0; k < size; k++) arr[i * size + k] = arr[p * size + k]! + t * (arr[q * size + k]! - arr[p * size + k]!);
     });
+    extra.forEach(([p, q, t], e) => {
+      const i = count0 + e;
+      for (let k = 0; k < size; k++) arr[i * size + k] = arr[p * size + k]! + t * (arr[q * size + k]! - arr[p * size + k]!);
+    });
     const attr = new BufferAttribute(arr, size, src.normalized);
     attr.name = src.name;
     out.setAttribute(names[n]!, attr);
@@ -323,11 +609,11 @@ export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: n
   const p = out.getAttribute("position") as BufferAttribute;
   for (let i = pos.count; i < count; i++) p.setXYZ(i, xs[i]! - tx, ys[i]! - ty, zs[i]! - tz);
   for (const [i, d] of sink) p.setY(i, ys[i]! - d - ty);
-  const all = [...keep, ...inner];
+  const all = [...drawn, ...apron];
   out.setIndex(count > 65535 ? new Uint32BufferAttribute(all, 1) : new Uint16BufferAttribute(all, 1));
   out.computeBoundingBox();
   out.computeBoundingSphere();
-  return { geometry: out, clipped, sunk: sink.size };
+  return { geometry: out, clipped, sunk: sink.size, dropped, apron: apron.length / 3 };
 }
 
 /** Patch a clone of the village model. Safe to call again on the same clone (the second call finds nothing to take out). */
@@ -366,10 +652,14 @@ export function patchVillage(root: Object3D, seam: LakeSeam = DEFAULT_SEAM): Vil
     const geo = mesh.geometry;
     const lawn = VILLAGE_LAWN.test(mesh.name) && !Array.isArray(mesh.material) && mesh.material.name === "LM_grass" ? LAKE_LAWN : undefined;
     const e = mesh.matrixWorld.elements;
-    const t = trimGeometry(geo, e[12], e[14], WATER.test(mesh.name) ? "centre" : "wholly", lawn);
+    // with the lake's lawn height known, a lawn triangle that straddles the outline is cut AT it (sinkUnderLake) instead of dropped by its
+    // centre: dropping a 7 m triangle whose centre is over the lake ground took its tip outside the outline too (review 2026-12-04:
+    // see-through notches of 0.3-0.5 m² along the north meadow's edge, the white triangle by the trees at the north-west corner)
+    const seams = lawn !== undefined && seam.lawnTop !== undefined;
+    const t = trimGeometry(geo, e[12], e[14], WATER.test(mesh.name) ? "centre" : "wholly", seams ? undefined : lawn);
     // what still straddles the lake ground's outline is cut at it, and the pieces inside sink under the lake's ground where they rose
     // over it (the trimmed copy, never drawn, is let go)
-    const seamed = lawn && seam.lawnTop ? sinkUnderLake(t?.geometry ?? geo, e[12], e[13], e[14], seam.lawnTop, seam.holes) : null;
+    const seamed = seams ? sinkUnderLake(t?.geometry ?? geo, e[12], e[13], e[14], seam.lawnTop!, seam.holes) : null;
     if (!t && !seamed) return;
     const next = seamed?.geometry ?? t!.geometry;
     mesh.geometry = next;

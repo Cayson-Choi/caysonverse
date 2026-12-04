@@ -42,7 +42,7 @@ import { LakeVillagePatch } from "../lake/PatchVillage";
 import { FallsModel } from "./falls/FallsModel";
 import { LotsVillagePatch } from "./lots/LotsVillagePatch";
 import { ExteriorDress } from "./ExteriorDress";
-import { ensureLawn } from "./lawn";
+import { ensureLawn, forgetLawnWish } from "./lawn";
 import { pbrTierFor } from "./pbr/pbrLibrary";
 import { CafeShowcase } from "./cafe/CafeShowcase";
 import { MemorialShowcase } from "./portal/MemorialShowcase";
@@ -268,7 +268,10 @@ export function VillageModel({ tier }: { tier: VillageTier }) {
   // the lawns' real grass scan (lawn.ts): its files start as soon as the clone is up (the entry's reveal waits for them); the lake and the
   // outer ground bind the same maps
   useEffect(() => {
-    void ensureLawn(gl, pbrTierFor(tier));
+    const lawnTier = pbrTierFor(tier);
+    void ensureLawn(gl, lawnTier);
+    // gone (or another tier): a load still on its way is not put on the lawns (it would free maps the park may be drawing)
+    return () => forgetLawnWish(lawnTier);
   }, [gl, tier]);
   useEffect(() => {
     // Dev/E2E probe: the dressed model (draw-call and material checks). Tree-shaken in production.

@@ -15,7 +15,7 @@ import { LAKE_PRESENT, LAKE_URLS } from "./lakeAssets";
 import { isRightArmTrack, withoutRightArm } from "./fishAnims";
 import { FISHING_CHAIRS, chairSpotOfSeat, inLakeZone, nearestFreeChair, onRentalPad } from "./lakeNearby";
 import { SEAM_UNCOVERED_MOVE, patchVillage, sinkUnderLake, trimGeometry } from "./lakeVillagePatch";
-import { DEFAULT_SEAM } from "./lakeModelPrep";
+import { DEFAULT_SEAM, lawnTopOf } from "./lakeModelPrep";
 import { FISH_PHASE } from "./lakeProtocol";
 import { clipForPhase, rodBend } from "./fishingRig";
 import { createRod, ROD_FOLDED_M, ROD_OPEN_M } from "./lakeProps";
@@ -251,29 +251,31 @@ describe("the village patch (design 11.1) works on positions inside the lake zon
   const lawnTop = (_x: number, z: number) => (z <= 49 ? 0 : null);
   const cut = [{ minX: 112, maxX: 190, minZ: -70, maxZ: 49 }];
   it("sinkUnderLake: a village lawn triangle that straddles the lake ground's outline is cut at it; only the inside piece's corner sinks", () => {
-    // the north edge's big triangle: two corners outside (z 50, 1 m up), one inside (z 43, 1 m up): its centre (z 47.7) is outside
-    const g = geo([120, 1, 50, 127, 1, 50, 127, 1, 43]);
+    // the north edge's big triangle: two corners outside (z 50, 5 cm up), one inside (z 43, 5 cm up): its centre (z 47.7) is outside
+    const g = geo([120, 0.05, 50, 127, 0.05, 50, 127, 0.05, 43]);
     const s = sinkUnderLake(g, 0, 0, 0, lawnTop, cut)!;
     expect(s).not.toBeNull();
     expect(s.clipped).toBe(1);
     expect(s.sunk).toBe(1);
+    expect(s.dropped).toBe(0);
+    expect(s.apron).toBe(0);
     const p = s.geometry.getAttribute("position");
     expect(p).not.toBe(g.getAttribute("position")); // its own copy: the loader's geometry is never edited
-    expect(g.getAttribute("position").getY(2)).toBe(1);
+    expect(g.getAttribute("position").getY(2)).toBeCloseTo(0.05, 6);
     // two new corners on the outline (z 49: x 121 on the long edge, x 127 on the short one), at the triangle's own height
     expect(p.count).toBe(5);
     const made = [3, 4].map((i) => [p.getX(i), p.getY(i), p.getZ(i)]).sort((a, b) => a[0]! - b[0]!);
     expect(made[0]![0]).toBeCloseTo(121, 5);
     expect(made[1]![0]).toBeCloseTo(127, 5);
     for (const m of made) {
-      expect(m[1]).toBeCloseTo(1, 6);
+      expect(m[1]).toBeCloseTo(0.05, 6);
       expect(m[2]).toBeCloseTo(49, 6);
     }
     // nothing outside the outline moves; the inside corner sinks (never more than SINK_MAX)
-    expect(p.getY(0)).toBe(1);
-    expect(p.getY(1)).toBe(1);
-    expect(p.getY(2)).toBeLessThan(-1);
-    expect(p.getY(2)).toBeGreaterThanOrEqual(1 - 4);
+    expect(p.getY(0)).toBeCloseTo(0.05, 6);
+    expect(p.getY(1)).toBeCloseTo(0.05, 6);
+    expect(p.getY(2)).toBeLessThan(-0.5);
+    expect(p.getY(2)).toBeGreaterThanOrEqual(0.05 - 4 - 1e-6);
     // three triangles: the piece outside (a quad) and the piece inside, every one facing up as the original did
     const idx = s.geometry.index!;
     expect(idx.count).toBe(9);
@@ -287,7 +289,45 @@ describe("the village patch (design 11.1) works on positions inside the lake zon
     expect(sinkUnderLake(geo([120, 1, 60, 127, 1, 60, 127, 1, 53]), 0, 0, 0, lawnTop, cut)).toBeNull();
     expect(sinkUnderLake(geo([120, 1, 50, 127, 1, 50, 127, 1, 43]), 0, 0, 0, () => null, cut)).toBeNull();
     // the mesh's offset counts (a cell mesh at its own origin)
-    expect(sinkUnderLake(geo([0, 0, 0, 7, 0, 0, 7, 0, -7]), 120, 1, 50, lawnTop, cut)?.geometry.getAttribute("position").getY(2)).toBeLessThan(-2);
+    expect(sinkUnderLake(geo([0, 0, 0, 7, 0, 0, 7, 0, -7]), 120, 0.05, 50, lawnTop, cut)?.geometry.getAttribute("position").getY(2)).toBeLessThan(-0.5);
+  });
+
+  it("sinkUnderLake: where the village stands a metre over the lake's lawn on the outline (a bank's end), the inside piece goes and an apron slopes from that edge down under the lake's lawn", () => {
+    const g = geo([120, 1, 50, 127, 1, 50, 127, 1, 43]);
+    const s = sinkUnderLake(g, 0, 0, 0, lawnTop, cut)!;
+    expect(s.dropped).toBe(1); // the inside piece would hang from the 1 m edge over the lake: a slanted sheet
+    expect(s.apron).toBeGreaterThan(0);
+    const p = s.geometry.getAttribute("position");
+    const idx = s.geometry.index!;
+    // the original corners keep their places: nothing outside the outline moves
+    for (const i of [0, 1]) expect(p.getY(i)).toBe(1);
+    // every triangle faces up as the original did (the apron too: it runs the edge the other way round)
+    let flat = 0;
+    for (let t = 0; t < idx.count / 3; t++) {
+      const [a, b, c] = [0, 1, 2].map((k) => idx.getX(t * 3 + k));
+      const ux = p.getX(b!) - p.getX(a!), uz = p.getZ(b!) - p.getZ(a!), vx = p.getX(c!) - p.getX(a!), vz = p.getZ(c!) - p.getZ(a!);
+      const w = uz * vx - ux * vz;
+      expect(w).toBeGreaterThan(-1e-9);
+      if (w <= 1e-9) flat++;
+    }
+    expect(flat).toBe(0);
+    // the apron: from the edge on the outline (x 121-127, z 49, 1 m up) down at APRON_SLOPE to under the lake's lawn (y 0), no gap on
+    // the way, nothing of it outside the outline
+    const surface = lawnTopOf([new Mesh(s.geometry)])!;
+    for (let x = 121.25; x < 127; x += 0.5) {
+      expect(surface(x, 49.1)).toBeCloseTo(1, 5); // the lawn outside, as it was
+      let prev = 1;
+      for (let z = 48.95; z > 46.5; z -= 0.05) {
+        const y = surface(x, z);
+        expect(y, `(${x}, ${z})`).not.toBeNull(); // no gap between the edge and where the apron is under the lake's lawn
+        expect(y!).toBeLessThanOrEqual(prev + 1e-6);
+        expect(1 - y!).toBeLessThanOrEqual(0.6 * (49 - z) + 0.12); // never steeper above the meadow than its slope (the last ring dips under it)
+        prev = y!;
+        if (y! < -0.02) break;
+      }
+      expect(prev, `(${x}): under the lake's lawn`).toBeLessThan(0);
+    }
+    for (let i = 0; i < p.count; i++) expect(p.getZ(i)).toBeLessThanOrEqual(50 + 1e-6);
   });
 
   it("sinkUnderLake: a corner shared with a triangle outside the outline never sinks (the old pits), and where the lake's lawn is not it moves a few cm at most", () => {
@@ -295,7 +335,23 @@ describe("the village patch (design 11.1) works on positions inside the lake zon
     const ridge = [{ minX: 95.5, maxX: 112, minZ: -69.5, maxZ: 45.5 }, { minX: 112, maxX: 190, minZ: -70, maxZ: 49 }];
     const low = () => 0.8;
     const g = geo([112, 3, 50.5, 112, 3, 45.5, 108, 1.61, 50.5]);
-    expect(sinkUnderLake(g, 0, 0, 0, low, ridge)).toBeNull(); // its corner on the outline is not strictly inside: it stays
+    // its corner on the outline is not strictly inside: it stays; its ridge edge (x 112) is on the outline from z 45.5 to 49 only, 2.2 m
+    // over the lake's lawn there: an apron closes that part, none past z 49 (review 2026-12-04: the white triangle by the trees)
+    const w = sinkUnderLake(g, 0, 0, 0, low, ridge)!;
+    expect(w.sunk).toBe(0);
+    expect(w.dropped).toBe(0);
+    expect(w.apron).toBeGreaterThan(0);
+    const wp = w.geometry.getAttribute("position");
+    for (let i = 0; i < 3; i++) expect([wp.getX(i), wp.getY(i), wp.getZ(i)]).toEqual([g.getAttribute("position").getX(i), g.getAttribute("position").getY(i), g.getAttribute("position").getZ(i)]);
+    for (let i = 3; i < wp.count; i++) {
+      expect(wp.getZ(i)).toBeLessThanOrEqual(49 + 1e-6);
+      expect(wp.getX(i)).toBeGreaterThanOrEqual(112 - 1e-6);
+    }
+    const ws = lawnTopOf([new Mesh(w.geometry)])!;
+    for (let z = 45.6; z < 49; z += 0.2) {
+      expect(ws(112.05, z), `(112.05, ${z})`).toBeGreaterThan(0.8);
+      expect(ws(112.05, z)).toBeLessThan(3);
+    }
     // a piece inside whose lake ground has a gap (a path): its corner sinks at most SEAM_UNCOVERED_MOVE where the gap is
     const gap = (x: number, z: number) => (z < 40 && x > 120 ? null : 0);
     const s = sinkUnderLake(geo([118, 1, 50, 126, 1, 50, 126, 1, 36]), 0, 0, 0, gap, ridge)!;
@@ -309,7 +365,7 @@ describe("the village patch (design 11.1) works on positions inside the lake zon
     const root = new Group();
     const lawnMat = new MeshBasicMaterial();
     lawnMat.name = "LM_grass";
-    const cell = new Mesh(geo([120, 1, 50, 127, 1, 50, 127, 1, 43]), lawnMat);
+    const cell = new Mesh(geo([120, 0.05, 50, 127, 0.05, 50, 127, 0.05, 43]), lawnMat);
     cell.name = "village_lm_11_8";
     root.add(cell);
     const original = cell.geometry;
@@ -320,8 +376,8 @@ describe("the village patch (design 11.1) works on positions inside the lake zon
     expect(patch.stats.trianglesRemoved).toBe(0);
     expect(cell.geometry).not.toBe(original);
     expect(cell.geometry.index!.count).toBe(9);
-    expect(cell.geometry.getAttribute("position").getY(2)).toBeLessThan(-1);
-    expect(original.getAttribute("position").getY(2)).toBe(1);
+    expect(cell.geometry.getAttribute("position").getY(2)).toBeLessThan(-0.5);
+    expect(original.getAttribute("position").getY(2)).toBeCloseTo(0.05, 6);
     patch.restore();
     expect(cell.geometry).toBe(original);
   });

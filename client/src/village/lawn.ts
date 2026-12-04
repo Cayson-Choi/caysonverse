@@ -533,17 +533,49 @@ function activate(maps: LawnMaps | null): void {
   lawnUniforms.uLawnSheen.value = maps ? LAWN.sheen : 0;
   lawnUniforms.uLawnFar.value = maps ? LAWN.far : 0;
   for (const [m, b] of bound) dress(m as LawnSlots, b);
+  if (maps) retired.delete(maps);
   if (was && maps && was !== maps) release(was, maps);
+}
+
+/** 케이슨랜드's own lawn material draws a tier's maps itself (parkLawn.ts): how many hold each, so a switch never frees them under it. */
+const holders = new Map<LawnMaps, number>();
+/** Maps a switch retired while held: freed when the last holder lets go (unless they are the lawns' again by then). */
+const retired = new Set<LawnMaps>();
+
+/**
+ * Hold a tier's maps while a material of its own draws them (ParkWorld's lawn, for the visit); the returned function lets go (once). A
+ * quality switch meanwhile keeps them (review 2026-12-04: the village's late 2K switch freed the 1K albedo the park was drawing, and
+ * the park suspended and fetched it again); the last holder's let-go frees them if the lawns wear another tier's by then.
+ */
+export function holdLawnMaps(maps: LawnMaps): () => void {
+  holders.set(maps, (holders.get(maps) ?? 0) + 1);
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    const n = (holders.get(maps) ?? 1) - 1;
+    if (n > 0) {
+      holders.set(maps, n);
+      return;
+    }
+    holders.delete(maps);
+    if (retired.delete(maps) && maps !== active) free(maps, active);
+  };
 }
 
 /**
  * The old tier's maps once the new tier's are on every lawn (a quality switch: 7 MB of the rich tier's left on the GPU otherwise): its
- * textures not shared with the new go from the GPU and the caches (a switch back loads them again). 케이슨랜드's lawn, if it is up, moves to
- * the new tier's maps with the same switch (ParkWorld asks for the tier's maps).
+ * textures not shared with the new go from the GPU and the caches (a switch back loads them again). Maps a material of its own still holds
+ * (holdLawnMaps: 케이슨랜드's lawn) wait for its let-go.
  */
 function release(old: LawnMaps, now: LawnMaps): void {
+  if (holders.has(old)) retired.add(old);
+  else free(old, now);
+}
+
+function free(old: LawnMaps, now: LawnMaps | null): void {
   for (const t of [old.albedo, old.normal]) {
-    if (!t || t === now.albedo || t === now.normal) continue;
+    if (!t || t === now?.albedo || t === now?.normal) continue;
     t.dispose();
     const url = t.userData.lawnUrl as string | undefined;
     if (url) files.delete(url);
@@ -552,6 +584,14 @@ function release(old: LawnMaps, now: LawnMaps): void {
 }
 
 let wanted: PbrTier | null = null;
+
+/**
+ * The village is gone (VillageModel's unmount, or its tier changed): a tier still loading for it is no longer put on the lawns when it
+ * arrives (review 2026-12-04: a 2K load finishing in the park switched every lawn and freed the 1K maps the park was drawing).
+ */
+export function forgetLawnWish(tier: PbrTier): void {
+  if (wanted === tier) wanted = null;
+}
 /**
  * Load the lawn's maps for a tier and put them on every lawn (idempotent; a later tier wins). The village calls it as soon as its clone is
  * up: held in the entry's reveal (loadTracker) until the lawns show them, so the plaza never shows before them. Uploads the maps at once.
