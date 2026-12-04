@@ -1,4 +1,6 @@
 import { GRASS_VARIATION_PARS } from "./grassVariation";
+import { LAWN_PARS } from "./lawn";
+import { NL_POWER } from "./sunShadows";
 import { DataTexture, LinearMipmapLinearFilter, LinearFilter, RGBAFormat, RepeatWrapping, UnsignedByteType, type Texture } from "three";
 
 /**
@@ -138,12 +140,50 @@ const LAKE_VERTEX_FLATTEN = /* glsl */ `#ifdef USE_COLOR
     sampledDiffuseColor.rgb *= mix( vec3( 1.0 ), vec3( 0.97 ) / max( vColor.rgb, vec3( 0.5 ) ), lakeVcW );
   }
 #endif
-  // and its west edge (x 98, where the village lawn takes over) is 5 % greener than the village lawn: eased in over 30 m
-  sampledDiffuseColor.rgb *= mix( vec3( 0.975, 0.86, 1.0 ), vec3( 1.0 ), smoothstep( 98.0, 128.0, vSsWorld.x ) );
+  // and its west edge (x 98, where the village lawn takes over) is greener and yellower than the village lawn there (its bake and grade;
+  // the lawn itself is the same scan now): eased in over 30 m
+  sampledDiffuseColor.rgb *= mix( vec3( 0.99, 0.915, 1.18 ), vec3( 1.0 ), smoothstep( 98.0, 128.0, vSsWorld.x ) );
 `;
 
+/** GROUND_PARS with the lawn's own GLSL (lawn.ts) before main: the lawns' pars. */
+export const GROUND_LAWN_PARS = GROUND_PARS.replace(/void main\(\) \{$/, `${LAWN_PARS}\nvoid main() {`);
+
+/** The lake's bake keeps its sun: the share of a sunlit lawn texel's light that is the sun's (the blades' relief is laid on it). */
+export const LAKE_SUN_SHARE = 0.55;
+
+/**
+ * `#include <map_fragment>` for a lawn (lawn.ts): the lawn's albedo by world position, the west hill's earth (`rock`), the lake lawn's edge
+ * flattening (`lake`); then the blades' normal (`lawnN`) and their relief under the day's light. The village's own lawn (`lake` false)
+ * lights them with the live sun: its n.l (`ssDayNl`, what the day light map's live sun is scaled by) is taken from the blades' normal; the
+ * lake's own bake keeps its sun, so there the blades' n.l against the flat ground's is laid on the sun's share of the light. Needs the sun
+ * and shadow pars (vSsWorld, ssDayN, ssDayNl, ssDayLit, uSsSunDir) and uVillageNight.
+ */
+export const lawnMapFragment = (rock = false, lake = false): string => /* glsl */ `#ifdef USE_MAP
+{
+  lawnSample( vSsWorld, ssDayN );
+  vec4 sampledDiffuseColor = vec4( lawnAlb, 1.0 );
+  ${rock ? ROCK_BLEND : ""}
+  ${lake ? LAKE_VERTEX_FLATTEN : ""}
+  diffuseColor *= sampledDiffuseColor;
+  lawnN = normalize( ssDayN + lawnTilt * uLawnRelief );
+#ifdef USE_LIGHTMAP
+  lawnLightmapFrame( vLightMapUv, vSsWorld );
+#endif
+  ${
+    lake
+      ? `{
+    float lawnFlat = dot( ssDayN, uSsSunDir );
+    float lawnRatio = max( dot( lawnN, uSsSunDir ), 0.0 ) / max( lawnFlat, 0.2 );
+    float lawnShare = ${LAKE_SUN_SHARE.toFixed(2)} * ssDayLit * step( 0.02, lawnFlat ) * ( 1.0 - uVillageNight );
+    diffuseColor.rgb *= clamp( mix( 1.0, lawnRatio, lawnShare ), 0.55, 1.5 );
+  }`
+      : `if ( ssDayNl > 1e-4 ) ssDayNl = max( pow( max( dot( lawnN, uSsSunDir ), 0.0 ), ${NL_POWER.toFixed(2)} ), 1.1e-4 );`
+  }
+}
+#endif`;
+
 /** `#include <map_fragment>` for a ground material: optional smooth-tap where magnified, then the grain. */
-export const groundMapFragment = (catmull: boolean, vary = false, rock = false, lake = false): string => /* glsl */ `#ifdef USE_MAP
+export const groundMapFragment = (catmull: boolean): string => /* glsl */ `#ifdef USE_MAP
 {
   vec2 gdx = dFdx( vMapUv );
   vec2 gdy = dFdy( vMapUv );
@@ -159,9 +199,6 @@ export const groundMapFragment = (catmull: boolean, vary = false, rock = false, 
     float g = textureGrad( uVillageGrain, gUv, gUx, gUy ).r + textureGrad( uVillageGrain, gUv * 2.9 + 0.31, gUx * 2.9, gUy * 2.9 ).r - 1.0;
     sampledDiffuseColor.rgb *= 1.0 + g * uVillageGrainAmount * magnified;
   }
-  ${vary ? "sampledDiffuseColor = gvVary( map, vMapUv, vSsWorld, sampledDiffuseColor );" : ""}
-  ${rock ? ROCK_BLEND : ""}
-  ${lake ? LAKE_VERTEX_FLATTEN : ""}
   diffuseColor *= sampledDiffuseColor;
 }
 #endif`;

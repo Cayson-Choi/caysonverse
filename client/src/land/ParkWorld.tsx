@@ -1,5 +1,5 @@
 import { groundOld } from "../village/ground/groundMode";
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { Suspense, use, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame, useLoader, useThree } from "@react-three/fiber";
 import {
   BackSide,
@@ -48,7 +48,6 @@ import { ParkVegetation } from "./ParkVegetation";
 import type { VillageTier } from "../village/villageModelPrep";
 import { GeoBuilder, type V3 } from "./geoBuilder";
 import { fillOwner, padGeometry, parkJunctions, parkKerbGeometry, type PadRect } from "./parkPaths";
-import { GRASS_VARIATION_PARS } from "../village/grassVariation";
 import { buildParkTerrain } from "./parkTerrain";
 import { parkSkyTexture } from "./parkSkyTexture";
 import { ALL_PARK_URLS, featherTexture, parkMaterial, pickSet } from "./pbr";
@@ -61,7 +60,9 @@ import { dayNight } from "../village/dayNightDriver";
 import { buildFountainStone, createStoneFountainWater } from "../village/fountain/stoneFountain";
 import { STAR_FOUNTAIN, STAR_SPOUTS } from "../village/fountain/fountainDesigns";
 import { LAMP_GLOBE, flagstoneRing, victorianLampGeometry } from "../village/lots/gateDress";
-import { getPbrSet, pbrTextures } from "../village/pbr/pbrLibrary";
+import { getPbrSet, pbrTextures, pbrTierFor } from "../village/pbr/pbrLibrary";
+import { loadLawnMaps } from "../village/lawn";
+import { PARK_LAWN_COLOR, parkLawnMaterial } from "./parkLawn";
 import { ParkVillageView } from "./ParkVillageView";
 import { ParkGateLot } from "./ParkGateLot";
 import { BulbHalos, LampPools } from "./nightGlow";
@@ -77,10 +78,6 @@ const PINE_URL = isTouchDevice ? PARK_PINE_URL_LO : PARK_PINE_URL_HI;
 /** Built once per page (a suspended or re-mounted park must not paint the sky or grow the terrain again: ~100-300 ms each on a phone). */
 let skyCache: Texture | null = null;
 let terrainCache: BufferGeometry | null = null;
-
-const setRepeat = (m: MeshStandardMaterial, rx: number, ry: number): void => {
-  for (const t of [m.map, m.normalMap, m.roughnessMap]) t?.repeat.set(rx, ry);
-};
 
 /**
  * A plain daytime sky dome that rides with the camera (the park has no village model to bring one). A dome at infinity keeps its horizon at the
@@ -145,36 +142,20 @@ function brassInlay(r0: number, r1: number): BufferGeometry {
   return new LatheGeometry(pts, 96).rotateX(Math.PI / 2); // the meshes are laid with rotation-x -90 deg
 }
 
-function Ground({ all }: { all: Texture[] }) {
-  const grass = useMemo(() => {
-    // the village lawn's own set (Poly Haven leafy_grass), graded green-gold like the village lawn (GROUND_GRADE LM_grass: sunny, lime; the raw albedo is dry straw)
-    const m = parkMaterial(pickSet(all, "LeafyGrass"), 1, { color: new Color(0.4, 1.2, 0.26), normalScale: 0.9 });
-    setRepeat(m, 1 / 5, 1 / 5); // the terrain's uv is world metres: one tile per 5 m
-    // The scanned blades retain their close-up detail. The maintained fairground has long,
-    // gently turning mower passes that fade out before the rough beyond the coaster.
-    m.onBeforeCompile = (shader) => {
-      shader.vertexShader = shader.vertexShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vGvWorld;")
-        .replace("#include <project_vertex>", "#include <project_vertex>\nvGvWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;");
-      shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", `#include <common>\nvarying vec3 vGvWorld;\n${GRASS_VARIATION_PARS}`)
-        .replace("#include <map_fragment>", `#ifdef USE_MAP
-          diffuseColor *= gvVary(map, vMapUv, vGvWorld, texture2D(map, vMapUv));
-          vec2 p = vGvWorld.xz;
-          vec2 inside = min(p - vec2(-155.0, -188.0), vec2(375.0, 10.0) - p);
-          float fairground = smoothstep(0.0, 19.0, min(inside.x, inside.y));
-          float course = p.x * 0.93 + p.y * 0.36 + 2.7 * sin(p.y * 0.034);
-          float swath = smoothstep(-0.64, 0.64, cos(course * 0.49)) * 2.0 - 1.0;
-          diffuseColor.rgb *= 1.0 + fairground * swath * vec3(0.17, 0.135, 0.09);
-        #endif`);
-    };
-    m.customProgramCacheKey = () => "park-mown-grass";
-    return m;
-  }, [all]);
+function Ground({ all, tier }: { all: Texture[]; tier: VillageTier }) {
+  // the village's lawn (lawn.ts, parkLawn.ts): its maps are in already when the park is entered from the village (the promise is
+  // settled: no suspense); otherwise the park waits for them with its other files
+  const gl = useThree((s) => s.gl);
+  const maps = use(loadLawnMaps(gl, pbrTierFor(tier)));
+  const lawn = useMemo(() => parkLawnMaterial(maps), [maps]);
+  useEffect(() => () => lawn.dispose(), [lawn]);
+  const grass = lawn.material;
   // the sunny lime lawn cools to a dark moonlit green with the night (the village's lawns do the same: GROUND_GRADE_NIGHT)
   useFrame(() => {
     const n = dayNight.applied.night;
-    grass.color.setRGB(0.4 + (0.2 - 0.4) * n, 1.2 + (0.5 - 1.2) * n, 0.26 + (0.32 - 0.26) * n);
+    const d = PARK_LAWN_COLOR.day;
+    const k = PARK_LAWN_COLOR.night;
+    grass.color.setRGB(d[0] + (k[0] - d[0]) * n, d[1] + (k[1] - d[1]) * n, d[2] + (k[2] - d[2]) * n);
   });
   const terrain = useMemo(() => (terrainCache ??= buildParkTerrain()), []);
   const plazaGeo = useMemo(() => new CircleGeometry(PARK_PLAZA.radius, 64), []);
@@ -559,7 +540,7 @@ export function ParkWorld({ tier }: { tier: VillageTier }) {
       <ParkAltitudeProbe />
       <ParkSky />
       <ParkHighClouds />
-      <Ground all={all} />
+      <Ground all={all} tier={tier} />
       <Shops all={all} />
       <ParkGateLot tier={tier} />
       {wallMode() === "on" && <CastleWall id="park" plan={PARK_WALL_PLAN} heightAt={parkGroundHeight} tier={tier === "high" ? "high" : "low"} look={PARK_WALL_LOOK} lampsOn="inner" shadows={!isTouchDevice} />}

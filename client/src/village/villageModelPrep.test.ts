@@ -68,6 +68,7 @@ import {
   nearFadeUniform,
 } from "./villageModelPrep";
 import { sunShadowUniforms } from "./sunShadows";
+import { lawnUniforms } from "./lawn";
 import { NEAR_FADE_KEY } from "../game/clickPick";
 import { DAY_LIFT, NIGHT_LOOK, dayNightAt, indoorState, type DayNightState } from "./dayNightBlend";
 import { parseKstTime } from "@caysonverse/shared/village/sunClock";
@@ -1001,6 +1002,44 @@ describe("the shader patches against three's own MeshBasicMaterial shader (T7 re
     expect(fs.indexOf("lightMapTexel.rgb += villageNightLight * uVillageNight;")).toBeLessThan(
       fs.indexOf("reflectedLight.indirectDiffuse += lightMapTexel.rgb * lightMapIntensity"),
     );
+  });
+
+  it("the lawns (lawn.ts): the scan by world position; the village's by the terrain's smooth normal, the lake's (no normals) by the facet's", () => {
+    const f = fixture();
+    prepareVillage(f.root, new Texture(), "low", "neutral", new Texture());
+    const shader = { uniforms: {} as Record<string, unknown>, fragmentShader: BASIC, vertexShader: ShaderLib.basic.vertexShader };
+    f.mats.LM_grass.onBeforeCompile(shader as never, null as never);
+    const fs = shader.fragmentShader;
+    expect(count(shader.vertexShader, "#define SS_GEO_NORMAL")).toBe(1);
+    expect(count(fs, "#define SS_GEO_NORMAL")).toBe(1);
+    expect(count(fs, "#define LAWN_NORMAL")).toBe(1);
+    expect(count(fs, "#define LAWN_SLOPES")).toBe(1);
+    expect(count(fs, "lawnSample( vSsWorld, ssDayN );")).toBe(1);
+    // the normal (and the live sun's n.l) first; the blades' n.l replaces it for the live sun, before the day map's texel is lit
+    expect(fs.indexOf("lawnSample( vSsWorld, ssDayN );")).toBeGreaterThan(fs.indexOf("ssDayN = ssNormal();"));
+    expect(fs.indexOf("ssDayNl = max( pow( max( dot( lawnN, uSsSunDir )")).toBeLessThan(fs.indexOf("lightMapTexel.rgb = ssDay("));
+    // the night: the lamps' direction from the night map's slope (read only while the night counts)
+    expect(count(fs, "float lawnNight = lawnNightRelief( uVillageNightMap, vLightMapUv, villageNightLight, ssDayN, lawnN );")).toBe(1);
+    expect(fs.indexOf("lawnNightRelief( uVillageNightMap")).toBeGreaterThan(fs.indexOf("if ( uVillageNight > 0.001 )"));
+    expect(shader.uniforms.uLawnNormal).toBe(lawnUniforms.uLawnNormal);
+    expect(shader.uniforms.uLawnGain).toBe(lawnUniforms.uLawnGain);
+    expect(f.mats.LM_grass.customProgramCacheKey()).toBe("village-light-ground-grass");
+    // the other ground materials are untouched by the lawn
+    const plaza = { uniforms: {} as Record<string, unknown>, fragmentShader: BASIC, vertexShader: ShaderLib.basic.vertexShader };
+    f.mats.LM_plaza.onBeforeCompile(plaza as never, null as never);
+    expect(plaza.fragmentShader).not.toContain("lawnSample");
+    expect(plaza.fragmentShader).not.toContain("#define SS_GEO_NORMAL");
+    // the fishing lake's lawn: its own bake, its own key, no smooth normal (its ground has none)
+    const lake = mat("LM_grass", { map: new Texture() });
+    liftMaterial(lake, { key: "lake", nightMap: { value: null }, nightBlend: { value: 0 }, foreignBake: true });
+    const ls = { uniforms: {} as Record<string, unknown>, fragmentShader: BASIC, vertexShader: ShaderLib.basic.vertexShader };
+    lake.onBeforeCompile(ls as never, null as never);
+    expect(ls.vertexShader).not.toContain("#define SS_GEO_NORMAL");
+    expect(ls.fragmentShader).not.toContain("#define SS_GEO_NORMAL");
+    expect(count(ls.fragmentShader, "lawnSample( vSsWorld, ssDayN );")).toBe(1);
+    expect(ls.fragmentShader).toContain("float lawnShare = ");
+    expect(ls.fragmentShader).not.toContain("ssDayNl = max( pow( max( dot( lawnN");
+    expect(lake.customProgramCacheKey()).toBe("village-light-ground-grass-lake");
   });
 
   it("the windows' and lamps' glow lands after the texture is read", () => {

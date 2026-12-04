@@ -1,6 +1,7 @@
 import { versionedUrl } from "./modelUrl";
 import { SETTS_MATERIALS, SETTS_RELIEF, fixSettsUv } from "./settsRelief";
-import { GRASS_MATERIALS, GROUND_SMOOTH_MATERIAL, GROUND_GRAIN_MATERIALS, GROUND_PARS, groundGrainTexture, groundMapFragment } from "./groundDetail";
+import { GRASS_MATERIALS, GROUND_SMOOTH_MATERIAL, GROUND_GRAIN_MATERIALS, GROUND_LAWN_PARS, GROUND_PARS, groundGrainTexture, groundMapFragment, lawnMapFragment } from "./groundDetail";
+import { LAWN, LAWN_DEFINES, bindLawnMaterial, bindLawnUniforms, unbindLawnMaterial } from "./lawn";
 import {
   Box3,
   BufferGeometry,
@@ -412,7 +413,9 @@ const lightmapTexelTo = (grass: boolean, lake = false) => /* glsl */ `vec4 light
 	}
 	if ( uVillageNight > 0.001 ) {
 		vec3 villageNightLight = texture2D( uVillageNightMap, vLightMapUv ).rgb;
+		${grass ? "float lawnNight = lawnNightRelief( uVillageNightMap, vLightMapUv, villageNightLight, ssDayN, lawnN );" : ""}
 		villageNightLight *= ${moonlitCast("villageNightLight")} * ssNightShade();
+		${grass ? "villageNightLight *= lawnNight;" : ""}
 #ifdef SS_FOREIGN_BAKE
 		villageNightLight *= uSsKeep;
 #endif
@@ -455,16 +458,19 @@ export function liftMaterial(
   if (foliage) material.userData[NEAR_FADE_KEY] = (FOLIAGE_NEAR_FADE[0] + FOLIAGE_NEAR_FADE[1]) / 2;
   // The ground materials get the close-up sharpening (groundDetail.ts): a smoothed tap on the plaza atlas, a fine grain on all.
   const ground = GROUND_GRAIN_MATERIALS.includes(material.name) && (!own || material.name === "LM_grass");
-  // the lawns also get the anti-tiling and macro tint of grassVariation.ts (the village and the lake share one grass)
+  // the lawns: one lawn for the village, the lake, the outer ground and 케이슨랜드 (lawn.ts)
   const vary = ground && GRASS_MATERIALS.includes(material.name);
   const catmull = material.name === GROUND_SMOOTH_MATERIAL;
   // the plaza's setts and the pavements: relief out of the stones' own picture, lit by the live sun (settsRelief.ts)
   const setts = !own && SETTS_MATERIALS.includes(material.name);
+  // the lawns (village and lake): the real lawn scan by world position, with relief (lawn.ts); the material's map becomes the lawn's
+  if (vary) bindLawnMaterial(material, LAWN.fallbackTileM);
   material.onBeforeCompile = (shader) => {
     if (ground) {
       shader.uniforms.uVillageGrain = { value: groundGrainTexture() };
       shader.uniforms.uVillageGrainAmount = groundGrainAmount;
     }
+    if (vary) bindLawnUniforms(shader.uniforms);
     shader.uniforms.uVillageLift = liftUniform;
     shader.uniforms.uVillageLiftTint = liftTintUniform;
     shader.uniforms.uVillageDayTint = dayTintUniform;
@@ -474,13 +480,16 @@ export function liftMaterial(
     shader.uniforms.uVillageNightMap = own?.nightMap ?? nightMapUniform;
     shader.uniforms.uVillageMoonTint = moonTintUniform;
     if (foliage) shader.uniforms.uVillageNearFade = nearFadeUniform;
-    patchSunShadows(shader);
+    // the village's lawns light (and pick their slope projections) by the terrain's smooth normal, not a facet's: no triangle shows on
+    // the hills. The lake's ground has no normals (a missing attribute reads whatever the context last left there): it keeps the facet's.
+    const geoNormal = vary && !own;
+    patchSunShadows(shader, geoNormal);
     // another model's own bake (release 2: the lake, the waterfall): its baked sun stays, the live shadows only shade it
-    shader.fragmentShader = (own?.foreignBake ? "#define SS_FOREIGN_BAKE\n" : "") + shader.fragmentShader
+    shader.fragmentShader = (own?.foreignBake ? "#define SS_FOREIGN_BAKE\n" : "") + (geoNormal ? "#define SS_GEO_NORMAL\n" : "") + (vary ? LAWN_DEFINES : "") + shader.fragmentShader
       .replace("void main() {", foliage ? LIFT_PARS.replace("void main() {", NEAR_FADE_PARS) : LIFT_PARS)
       .replace(LIGHTMAP_TEXEL_FROM, lightmapTexelTo(vary, vary && !!own))
-      .replace("void main() {", ground ? GROUND_PARS : "void main() {")
-      .replace("#include <map_fragment>", ground ? groundMapFragment(catmull, vary, vary && !own, vary && !!own) : setts ? SETTS_RELIEF : "#include <map_fragment>")
+      .replace("void main() {", ground ? (vary ? GROUND_LAWN_PARS : GROUND_PARS) : "void main() {")
+      .replace("#include <map_fragment>", ground ? (vary ? lawnMapFragment(!own, !!own) : groundMapFragment(catmull)) : setts ? SETTS_RELIEF : "#include <map_fragment>")
       .replace("#include <color_fragment>", LIFT_ALBEDO)
       .replace("#include <aomap_fragment>", LIFT_LIGHT)
       .replace("void main() {", `${SS_FRAGMENT_PARS}${SS_DAY_FUNCTION}void main() {\n${SS_MAIN_TOP}`);
@@ -1276,6 +1285,8 @@ export function disposeVillageSource(scene: Object3D): void {
     if (!isMesh(o)) return;
     free(o.geometry);
     for (const m of materialsOf(o)) {
+      // a lawn gives its own texture back first (lawn.ts: its map is a clone of the shared lawn), so `T_grass` is freed with the model
+      unbindLawnMaterial(m);
       for (const key of COLOUR_MAPS) free((m as unknown as Record<string, Texture | null | undefined>)[key]);
       free((m as MeshBasicMaterial).lightMap);
       free(m);

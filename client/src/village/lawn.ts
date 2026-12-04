@@ -1,0 +1,405 @@
+import { DataTexture, LinearFilter, LinearMipmapLinearFilter, NoColorSpace, RGBAFormat, RepeatWrapping, SRGBColorSpace, UnsignedByteType, Vector3, type Material, type Texture, type WebGLRenderer } from "three";
+import { getPbrKtx2Loader, pbrUrl, PBR_ANISOTROPY, type PbrTier } from "./pbr/pbrLibrary";
+import { GRASS_VARIATION_PARS } from "./grassVariation";
+import { loadTracker } from "../game/loadTracker";
+
+/**
+ * One lawn everywhere: the village's lawns, the fishing lake's and 케이슨랜드's (texture roadmap track 1, 2026-12-04).
+ *
+ * The old lawn was a recoloured leaf-litter scan (village.glb / lake.glb `T_grass`, 3 m a tile, no relief; 케이슨랜드 the same scan at
+ * 5 m a tile): a smeared lime plate, flat under every light, its blotches repeating in a grid. Now:
+ *  - the library's real lawn scan (`grass`, ambientCG Grass004: blades photographed from above, albedo + OpenGL normal), at its real
+ *    size (`LAWN.tileM`), sampled by world position (no UV island, no seam between the village, the lake and the outer ground);
+ *  - no visible tiling: the tile is laid in variants (an offset and a quarter turn each) that change in irregular bands drawn by a smooth
+ *    noise, the contrast-aware blend of two variants only inside the bands' narrow edges (most pixels pay one tap), plus tints of
+ *    lighter and lusher stands (90 m, 23 m), patches (7 m), clumps (3 m) and tufts (1.2 m, 0.45 m: faded out where a pixel spans one,
+ *    so nothing shimmers far off), each centred on 1;
+ *  - real relief: the blades' normals (less the scan's own mean tilt) tilt the surface normal; the village's own lighting lights them
+ *    (the live sun's n.l, the night lamps' direction read from the night light map's slope), 케이슨랜드 through its standard material;
+ *  - steep ground (the west hill) also takes side projections blended by the terrain's smooth normal, so a slope is never stretched
+ *    and no facet or seam shows;
+ *  - the same fairytale green as before: the scan's olive is graded to the old lawn's mean (`LAWN.gain`; on screen within 1-2 sRGB levels),
+ *    so every neighbour calibrated against it (the falls' seam, the creek and lake banks, the outer ground, the night grade) still meets it.
+ *
+ * Until the maps are in (a few hundred ms into the village's load, always before the plaza's reveal) the shader reads the model's own
+ * `T_grass` at its own 3 m tile with no relief (the material's fallback), so nothing is ever blank.
+ */
+export const LAWN = {
+  set: "grass",
+  /** Metres one tile of the scan covers: the library's measured size for Grass004 (pbrManifest `tileMeters`). */
+  tileM: 1.4,
+  /** Linear RGB gain from the scan's albedo (Grass004 after the library's desaturation) to the old lawn's mean green. */
+  gain: [0.76, 1.12, 0.62] as readonly [number, number, number],
+  /** How strongly the blades tilt the normal (1 = the scan's own). */
+  relief: 1.0,
+  /** The village lawn's own tile in the fallback (T_grass: 3 m a uv unit, measured). */
+  fallbackTileM: 3,
+} as const;
+
+/** A flat normal (1x1): the fallback's normal map, so a lawn's program is the same before and after the maps (no recompile). */
+export const LAWN_FLAT_NORMAL: Texture = (() => {
+  const t = new DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1, RGBAFormat, UnsignedByteType);
+  t.colorSpace = NoColorSpace;
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.name = "lawn_flat_normal";
+  t.needsUpdate = true;
+  return t;
+})();
+
+/** The lawn shader's shared uniforms (every lawn material binds the same objects: one write switches them all). */
+export const lawnUniforms = {
+  uLawnNormal: { value: LAWN_FLAT_NORMAL as Texture },
+  uLawnGain: { value: new Vector3(1, 1, 1) },
+  uLawnTile: { value: LAWN.fallbackTileM as number },
+  uLawnRelief: { value: 0 },
+};
+
+/** Bind the shared uniforms onto a shader (onBeforeCompile). */
+export function bindLawnUniforms(uniforms: Record<string, { value: unknown }>): void {
+  Object.assign(uniforms, lawnUniforms);
+}
+
+/**
+ * The lawn's GLSL (before main). Needs `map` (the lawn albedo, sRGB-decoded) and GRASS_VARIATION_PARS' `gvNoise`. Defines:
+ * `LAWN_NORMAL` reads the normal map; `LAWN_SLOPES` adds the vertical projection on steep ground.
+ * After `lawnSample( worldPos, geometricNormal )`: `lawnAlb` (linear albedo, graded) and `lawnTilt` (the blades' tilt of the normal in
+ * world space, unscaled: add `lawnTilt * uLawnRelief` to the geometric normal and normalise).
+ */
+export const LAWN_PARS = /* glsl */ `
+#ifdef USE_MAP
+uniform sampler2D uLawnNormal;
+uniform vec3 uLawnGain;
+uniform float uLawnTile;
+uniform float uLawnRelief;
+vec3 lawnAlb;
+vec3 lawnTilt;
+vec3 lawnN;
+// the scan's mean tilt (its smallest mip): taken off every tap, so a variant's quarter turn never tilts a whole band of lawn (at a low
+// sun the bands showed as wavy light and dark patches)
+vec2 lawnTilt0;
+// the light map's uv per metre of ground along x (column 0) and z (column 1)
+mat2 lawnLmJ;
+float lawnH1( float n ) { return fract( sin( n ) * 43758.5453 ); }
+// a variant of the tile: an offset (xy) and a quarter turn (zw: cos, sin)
+vec4 lawnVariant( float i ) {
+  float q = floor( lawnH1( i * 37.719 + 0.13 ) * 4.0 );
+  vec2 cs = q < 1.5 ? ( q < 0.5 ? vec2( 1.0, 0.0 ) : vec2( 0.0, 1.0 ) ) : ( q < 2.5 ? vec2( - 1.0, 0.0 ) : vec2( 0.0, - 1.0 ) );
+  return vec4( lawnH1( i * 12.9898 + 0.71 ), lawnH1( i * 78.233 + 0.37 ), cs );
+}
+// one tap of a variant: the albedo, and the normal's tilt in uv space (the picture's +y is up the image, -v) with its up component in z
+void lawnTap( vec4 v, vec2 uv, vec2 gx, vec2 gy, out vec3 a, out vec3 n ) {
+  mat2 r = mat2( v.z, v.w, - v.w, v.z );
+  vec2 u = r * uv + v.xy;
+  vec2 rx = r * gx;
+  vec2 ry = r * gy;
+  a = textureGrad( map, u, rx, ry ).rgb;
+#ifdef LAWN_NORMAL
+  vec3 t = textureGrad( uLawnNormal, u, rx, ry ).xyz * 2.0 - 1.0;
+  n = vec3( vec2( t.x - lawnTilt0.x, lawnTilt0.y - t.y ) * r, t.z );
+#else
+  n = vec3( 0.0, 0.0, 1.0 );
+#endif
+}
+// one projection (uv in tiles, its screen gradients): the variant bands; two taps only on a band's edge
+void lawnPlane( vec2 uv, vec2 gx, vec2 gy, out vec3 a, out vec3 n ) {
+  float k = gvNoise( uv * 0.31 + 1.7 ) * 5.0 + gvNoise( uv * 1.13 + 4.1 ) * 2.0;
+  float ia = floor( k );
+  float f = fract( k );
+  if ( f < 0.27 || f > 0.73 ) {
+    lawnTap( lawnVariant( f < 0.5 ? ia : ia + 1.0 ), uv, gx, gy, a, n );
+  } else {
+    vec3 a2;
+    vec3 n2;
+    lawnTap( lawnVariant( ia ), uv, gx, gy, a, n );
+    lawnTap( lawnVariant( ia + 1.0 ), uv, gx, gy, a2, n2 );
+    // the brighter blades win the edge (no ghosted double image)
+    float w = smoothstep( 0.4, 0.6, f + clamp( 0.6 * dot( a2 - a, vec3( 1.0 ) ), - 0.12, 0.12 ) );
+    a = mix( a, a2, w );
+    n = mix( n, n2, w );
+  }
+}
+void lawnSample( vec3 w, vec3 ng ) {
+  vec3 dwx = dFdx( w );
+  vec3 dwy = dFdy( w );
+#ifdef LAWN_NORMAL
+  lawnTilt0 = textureLod( uLawnNormal, vec2( 0.5 ), 16.0 ).xy * 2.0 - 1.0;
+#endif
+  float s = 1.0 / uLawnTile;
+  vec3 a;
+  vec3 n;
+  lawnPlane( w.xz * s, dwx.xz * s, dwy.xz * s, a, n );
+  // u along +x, v along +z
+  vec3 tilt = vec3( n.x, 0.0, n.y );
+#ifdef LAWN_SLOPES
+  // steep ground (from ~38 degrees) also takes the side projections: across x-facing faces (z, -y) and z-facing ones (x, -y), blended
+  // over a band so no line shows where the face turns. Weights from the mesh's smooth normal (the village's; a facet's on the lake,
+  // which has no slopes): never a facet's edge.
+  float top = smoothstep( 0.62, 0.86, abs( ng.y ) );
+  if ( top < 0.999 ) {
+    float ax = abs( ng.x );
+    float az = abs( ng.z );
+    float wx = smoothstep( - 0.2, 0.2, ( ax - az ) / max( ax + az, 1e-4 ) );
+    vec3 sa = vec3( 0.0 );
+    vec3 st = vec3( 0.0 );
+    vec3 a2;
+    vec3 n2;
+    if ( wx > 0.001 ) {
+      lawnPlane( vec2( w.z, - w.y ) * s + 0.37, vec2( dwx.z, - dwx.y ) * s, vec2( dwy.z, - dwy.y ) * s, a2, n2 );
+      // u along +z, v down the face (-y)
+      sa += a2 * wx;
+      st += vec3( 0.0, - n2.y, n2.x ) * wx;
+    }
+    if ( wx < 0.999 ) {
+      lawnPlane( vec2( w.x, - w.y ) * s + 0.61, vec2( dwx.x, - dwx.y ) * s, vec2( dwy.x, - dwy.y ) * s, a2, n2 );
+      // u along +x, v down the face (-y)
+      sa += a2 * ( 1.0 - wx );
+      st += vec3( n2.x, - n2.y, 0.0 ) * ( 1.0 - wx );
+    }
+    a = mix( sa, a, top );
+    tilt = mix( st, tilt, top );
+  }
+#endif
+  // broad stands (90 m and 23 m), lighter ones a touch warmer; lusher patches of ~7 m, deeper and bluer green; clumps of ~3 m.
+  // Each centred on 1 (the mean stays the graded green).
+  float m = gvNoise( w.xz * 0.011 ) * 0.6 + gvNoise( w.xz * 0.043 + 9.0 ) * 0.4 - 0.5;
+  float p = gvNoise( w.xz * 0.14 + 5.1 ) - 0.5;
+  float c = gvNoise( w.xz * 0.31 + 2.3 ) - 0.5;
+  // tufts (~1.2 m and ~0.45 m, on a turned grid): the light and dark stands a real lawn shows from a few metres, which the scan's even
+  // 1.4 m tile lacks (the lawn read as one flat carpet from the follow camera); each fades out where a pixel spans a good part of one,
+  // so nothing shimmers far off
+  vec2 tq = mat2( 0.8, 0.6, - 0.6, 0.8 ) * w.xz;
+  float fp = max( length( dwx.xz ), length( dwy.xz ) );
+  float t = ( gvNoise( tq * 0.83 + 7.3 ) - 0.5 ) * 0.4 * ( 1.0 - smoothstep( 0.12, 0.35, fp ) ) + ( gvNoise( tq * 2.2 + 3.9 ) - 0.5 ) * 0.6 * ( 1.0 - smoothstep( 0.05, 0.14, fp ) );
+  lawnAlb = a * uLawnGain * ( 1.0 + m * vec3( 0.75, 0.62, 0.7 ) ) * ( 1.0 + p * vec3( 0.62, 0.44, 0.2 ) ) * ( 1.0 + 0.26 * c ) * ( 1.0 + t * vec3( 0.42, 0.34, 0.2 ) );
+  lawnTilt = tilt;
+}
+// the light map's uv change per metre of ground (from the screen derivatives; exact on a flat triangle): for lawnNightRelief
+void lawnLightmapFrame( vec2 lmUv, vec3 w ) {
+  vec2 ux = dFdx( lmUv );
+  vec2 uy = dFdy( lmUv );
+  vec2 wx = dFdx( w.xz );
+  vec2 wy = dFdy( w.xz );
+  float det = wx.x * wy.y - wx.y * wy.x;
+  lawnLmJ = abs( det ) > 1e-12 ? mat2( ( ux * wy.y - uy * wx.y ) / det, ( uy * wx.x - ux * wy.x ) / det ) : mat2( 0.0 );
+}
+// The night's relief on the blades (× the night light): the light's direction read off the night map's own slope (brighter toward a lamp;
+// a lamp about 3.2 m up, its pool's falloff giving the distance), the blades' n.l against the flat ground's. Moonlight (no slope): from above.
+float lawnNightRelief( sampler2D m, vec2 uv, vec3 l0, vec3 ng, vec3 nl ) {
+  const vec3 luma = vec3( 0.2126, 0.7152, 0.0722 );
+  const float h = 0.5;
+  const float lampH = 3.2;
+  float c = max( dot( l0, luma ), 0.004 );
+  float gx = dot( texture2D( m, uv + lawnLmJ[ 0 ] * h ).rgb, luma ) - c;
+  float gz = dot( texture2D( m, uv + lawnLmJ[ 1 ] * h ).rgb, luma ) - c;
+  vec2 g = vec2( gx, gz ) / ( h * c );
+  float rel = length( g );
+  // a point light's pool: |grad I| / I = 3 r / (r^2 + H^2), solved for the distance r (the near root; the far side of the peak: r = H)
+  float r = 2.0 * rel * lampH * lampH / ( 3.0 + sqrt( max( 9.0 - 4.0 * rel * rel * lampH * lampH, 0.0 ) ) );
+  vec3 L = normalize( vec3( g.x, 0.0, g.y ) * ( r / max( rel, 1e-4 ) ) + vec3( 0.0, lampH, 0.0 ) );
+  float ratio = max( dot( nl, L ), 0.0 ) / max( dot( ng, L ), 0.2 );
+  return clamp( ratio, 0.45, 1.6 );
+}
+#endif
+`;
+
+/** The full lawn (relief and the slopes' projection): the defines a lawn shader's fragment starts with. */
+export const LAWN_DEFINES = "#define LAWN_NORMAL\n#define LAWN_SLOPES\n";
+
+/** GRASS_VARIATION_PARS (the noise) and the lawn's own GLSL, for a shader's pars (before main). */
+export const LAWN_ALL_PARS = `${GRASS_VARIATION_PARS}${LAWN_PARS}`;
+
+// ───────────────────────── maps ─────────────────────────
+
+export interface LawnMaps {
+  albedo: Texture;
+  /** The blades' normals: the 2K tier's only (null on the light tier: no relief, no 1.3 MB download, the shader reads the flat 1x1). */
+  normal: Texture | null;
+}
+
+/** Whether a tier's lawn has the blades' relief (the normal map): the PC's rich tier. A phone's small screen shows none of it. */
+export const lawnHasRelief = (tier: PbrTier): boolean => tier === "2k";
+
+const files = new Map<string, Promise<Texture>>();
+function loadMap(gl: WebGLRenderer, tier: PbrTier, kind: "albedo" | "normal"): Promise<Texture> {
+  const url = pbrUrl(LAWN.set, tier, kind);
+  let p = files.get(url);
+  if (!p) {
+    p = getPbrKtx2Loader(gl)
+      .loadAsync(url)
+      .then((t) => {
+        t.colorSpace = kind === "albedo" ? SRGBColorSpace : NoColorSpace;
+        t.wrapS = t.wrapT = RepeatWrapping;
+        t.magFilter = LinearFilter;
+        t.minFilter = LinearMipmapLinearFilter;
+        t.anisotropy = Math.min(PBR_ANISOTROPY[tier], gl.capabilities.getMaxAnisotropy());
+        t.name = `lawn_${kind}`;
+        t.needsUpdate = true;
+        return t;
+      });
+    p.catch(() => files.delete(url));
+    files.set(url, p);
+  }
+  return p;
+}
+
+const tiers = new Map<PbrTier, Promise<LawnMaps | null>>();
+/**
+ * The lawn's maps for a tier (rich: the 2K albedo and the 1K normal; light: the 1K albedo alone). Null when they could not be loaded. The
+ * promise carries React's `status` / `value` once settled, so `use()` on maps already in (the village loaded them) never suspends.
+ */
+export function loadLawnMaps(gl: WebGLRenderer, tier: PbrTier): Promise<LawnMaps | null> {
+  let p = tiers.get(tier);
+  if (!p) {
+    const made: Promise<LawnMaps | null> & { status?: string; value?: LawnMaps | null } = Promise.all([loadMap(gl, tier, "albedo"), lawnHasRelief(tier) ? loadMap(gl, tier, "normal") : null])
+      .then(([albedo, normal]) => ({ albedo, normal }))
+      .catch((e: unknown) => {
+        console.warn("[lawn] maps failed, the old lawn stays", e);
+        tiers.delete(tier);
+        return null;
+      });
+    void made.then((v) => {
+      made.status = "fulfilled";
+      made.value = v;
+    });
+    p = made;
+    tiers.set(tier, p);
+  }
+  return p;
+}
+
+/** The lawn shader's uniforms with the maps in, for a material of its own (케이슨랜드's lawn: it does not wait on the village's switch). */
+export function lawnUniformsWith(maps: LawnMaps): typeof lawnUniforms {
+  return {
+    uLawnNormal: { value: maps.normal ?? LAWN_FLAT_NORMAL },
+    uLawnGain: { value: new Vector3(...LAWN.gain) },
+    uLawnTile: { value: LAWN.tileM },
+    uLawnRelief: { value: maps.normal ? LAWN.relief : 0 },
+  };
+}
+
+// ───────────────────────── the lawn materials ─────────────────────────
+
+interface Bound {
+  /** The material's own map before the lawn (the fallback's albedo), and its uv's metres a unit (for the census's density). */
+  fallback: Texture | null;
+  uvMetres: number;
+  /** Whether its shader reads the blades' normals (the outer ground's does not: it is unlit). */
+  relief: boolean;
+}
+const bound = new Map<Material, Bound>();
+let active: LawnMaps | null = null;
+
+/**
+ * `lawnNormalMap`: the normal map a lawn's shader reads (through `uLawnNormal`), kept on the material too so the shader gate uploads it ahead
+ * (programGate texturesOf) and the census can see it (`userData.normalMap`). Not `normalMap`: three's basic material has no normal map
+ * uniforms, and setting the slot would break its uniform refresh.
+ */
+type LawnSlots = Material & { map?: Texture | null; lawnNormalMap?: Texture | null };
+
+function dress(m: LawnSlots, b: Bound): void {
+  const old = [m.map, m.lawnNormalMap];
+  if (active) {
+    // clones share the upload (three keys it by the source); each carries the repeat its mesh's uv needs, so the census reads the real density
+    const a = active.albedo.clone();
+    a.repeat.set(b.uvMetres / LAWN.tileM, b.uvMetres / LAWN.tileM);
+    a.needsUpdate = true;
+    m.map = a;
+    if (active.normal && b.relief) {
+      const n = active.normal.clone();
+      n.repeat.copy(a.repeat);
+      n.needsUpdate = true;
+      m.lawnNormalMap = n;
+    } else m.lawnNormalMap = LAWN_FLAT_NORMAL;
+  } else {
+    m.map = b.fallback;
+    m.lawnNormalMap = LAWN_FLAT_NORMAL;
+  }
+  for (const t of old) if (t && t !== b.fallback && t !== LAWN_FLAT_NORMAL && t !== m.map && t !== m.lawnNormalMap) t.dispose();
+  m.userData.normalMap = m.lawnNormalMap && m.lawnNormalMap !== LAWN_FLAT_NORMAL ? `${m.lawnNormalMap.name}:${(m.lawnNormalMap.image as { width?: number } | null)?.width ?? 0}` : null;
+  m.needsUpdate = true;
+}
+
+/**
+ * A lawn material from now on: its `map` becomes the lawn albedo once it is in (and goes back to `fallback` if the maps are let go).
+ * `uvMetres`: the metres one unit of the mesh's uv covers (for the census's density only; the shader samples by world position).
+ * `relief`: its shader reads the blades' normals (false: it keeps the flat normal, and the census sees none).
+ */
+export function bindLawnMaterial(m: Material, uvMetres: number, fallback: Texture | null = (m as LawnSlots).map ?? null, relief = true): void {
+  if (bound.has(m)) return;
+  const b = { fallback, uvMetres, relief };
+  bound.set(m, b);
+  dress(m as LawnSlots, b);
+  // a material let go of (its model's source freed: villageRelease.ts; the outer ground unmounted) is forgotten with its clones (never
+  // the fallback: the model's own texture, its owner frees it)
+  const gone = () => {
+    m.removeEventListener("dispose", gone);
+    if (bound.get(m) !== b) return;
+    bound.delete(m);
+    const mm = m as LawnSlots;
+    for (const t of [mm.map, mm.lawnNormalMap]) if (t && t !== b.fallback && t !== LAWN_FLAT_NORMAL) t.dispose();
+  };
+  m.addEventListener("dispose", gone);
+}
+
+/** A lawn material's own texture (the model's `T_grass`: what it shows until the maps are in), or its map if it is not a lawn. */
+export function lawnFallbackOf(m: Material): Texture | null {
+  return bound.get(m)?.fallback ?? (m as LawnSlots).map ?? null;
+}
+
+/** Give a lawn material its own map back and forget it. */
+export function unbindLawnMaterial(m: Material): void {
+  const b = bound.get(m);
+  if (!b) return;
+  bound.delete(m);
+  const mm = m as LawnSlots;
+  const old = [mm.map, mm.lawnNormalMap];
+  mm.map = b.fallback;
+  mm.lawnNormalMap = null;
+  delete mm.userData.normalMap;
+  for (const t of old) if (t && t !== b.fallback && t !== LAWN_FLAT_NORMAL) t.dispose();
+  mm.needsUpdate = true;
+}
+
+/** Switch every lawn to the maps (or, with null, back to the fallback). */
+function activate(maps: LawnMaps | null): void {
+  active = maps;
+  lawnUniforms.uLawnNormal.value = maps?.normal ?? LAWN_FLAT_NORMAL;
+  lawnUniforms.uLawnGain.value.set(...(maps ? LAWN.gain : ([1, 1, 1] as const)));
+  lawnUniforms.uLawnTile.value = maps ? LAWN.tileM : LAWN.fallbackTileM;
+  lawnUniforms.uLawnRelief.value = maps?.normal ? LAWN.relief : 0;
+  for (const [m, b] of bound) dress(m as LawnSlots, b);
+}
+
+let wanted: PbrTier | null = null;
+/**
+ * Load the lawn's maps for a tier and put them on every lawn (idempotent; a later tier wins). The village calls it as soon as its clone is
+ * up: held in the entry's reveal (loadTracker) until the lawns show them, so the plaza never shows before them. Uploads the maps at once.
+ */
+export function ensureLawn(gl: WebGLRenderer, tier: PbrTier): Promise<LawnMaps | null> {
+  wanted = tier;
+  // the entry's reveal waits until the lawns show the maps (the fetch is tracked anyway; this covers the transcoding after it)
+  const release = loadTracker.hold(`lawn@${tier}`);
+  return loadLawnMaps(gl, tier)
+    .then((maps) => {
+      if (wanted !== tier) return maps;
+      if (maps && active !== maps) {
+        try {
+          gl.initTexture(maps.albedo);
+          if (maps.normal) gl.initTexture(maps.normal);
+        } catch {
+          // three uploads it on the first draw instead
+        }
+        activate(maps);
+      }
+      return maps;
+    })
+    .finally(release);
+}
+
+/** Tests: switch every lawn as `ensureLawn` does once the maps are in (null: back to the fallback). */
+export const _activateLawnForTests = activate;
+
+/** DEV/tests: what is bound and active. */
+export function lawnState(): { bound: number; active: boolean; tile: number } {
+  return { bound: bound.size, active: !!active, tile: lawnUniforms.uLawnTile.value };
+}

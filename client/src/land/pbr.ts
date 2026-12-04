@@ -2,8 +2,11 @@ import { versionedUrl } from "../village/modelUrl";
 import { CanvasTexture, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Texture, Vector2, type MeshStandardMaterialParameters } from "three";
 import { isTouchDevice } from "../device";
 
-/** The CC0 ambientCG sets (client/public/textures/park, LICENSE.md): colour, OpenGL normal and roughness maps, 1K. */
-export const PARK_SETS = ["Grass001", "PavingStones070", "Gravel023", "PaintedMetal013", "RoofingTiles013A", "Concrete034", "Plaster003", "PaintedPlaster017", "LeafyGrass", "WoodFloor051"] as const;
+/**
+ * The CC0 ambientCG sets (client/public/textures/park, LICENSE.md): colour, OpenGL normal and roughness maps, 1K. (The lawn is the
+ * village's since 2026-12-04, parkLawn.ts: Grass001 and LeafyGrass are no longer loaded.)
+ */
+export const PARK_SETS = ["PavingStones070", "Gravel023", "PaintedMetal013", "RoofingTiles013A", "Concrete034", "Plaster003", "PaintedPlaster017", "WoodFloor051"] as const;
 export type ParkSet = (typeof PARK_SETS)[number];
 
 export const parkTextureUrls = (set: ParkSet): [string, string, string] => [versionedUrl(`/textures/park/${set}_c.webp`), versionedUrl(`/textures/park/${set}_n.webp`), versionedUrl(`/textures/park/${set}_r.webp`)];

@@ -3,7 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Color, DoubleSide, Mesh, MeshBasicMaterial, type Material, type Texture } from "three";
 import { useLakeStore } from "../lake/lakeStore";
 import { dayNight } from "./dayNightDriver";
-import { GRASS_VARIATION_PARS } from "./grassVariation";
+import { LAWN_ALL_PARS, bindLawnMaterial, bindLawnUniforms, lawnFallbackOf } from "./lawn";
 import { GROUND_GRADE } from "./villageModelPrep";
 import type { VillageNodes } from "./villageModelPrep";
 import { cutFarBackdrop, mountainLandTint } from "./mountains";
@@ -15,14 +15,12 @@ export const OUTER_CUT_RADIUS = 140;
 /** The outer ground's brightness against the lit lawn (measured at noon next to the lawn's rim; the lawn is light-mapped, this is not). */
 const GRASS_MATCH = 1.2;
 
-/** The village lawn's tile size in metres per uv unit (x = 3 * u on the baked ground, measured). */
-const LAWN_TILE_M = 3;
-
-const mapOf = (m: Material | Material[]): Texture | null => ((Array.isArray(m) ? m[0] : m) as MeshBasicMaterial).map ?? null;
+/** The village lawn's own texture (`T_grass`): the outer ground's until the lawn's maps are in (lawn.ts). */
+const fallbackOf = (m: Material | Material[] | undefined): Texture | null => (m ? lawnFallbackOf(Array.isArray(m) ? m[0]! : m) : null);
 
 /**
- * The village's outer ground (outerGround.ts): one mesh of lawn in the village's own grass texture, the same anti-tiling and
- * macro tint as the lawn, rolling foothills with shaded slopes, joined to the baked ground with no step. The old backdrop's flat
+ * The village's outer ground (outerGround.ts): one mesh of the village's lawn (lawn.ts: the same scan by world position, the same
+ * variants and tint; no relief, it is unlit), rolling foothills with shaded slopes, joined to the baked ground with no step. The old backdrop's flat
  * hills beyond it are cut and its far trees stand on this ground. Draws before nothing special: opaque, one draw call, no per-frame
  * work but two colour writes.
  */
@@ -36,27 +34,24 @@ export function OuterGround({ nodes }: { nodes: VillageNodes }) {
     const meshes = groundMeshesIn(roots);
     const village = meshes.filter((m) => m.name.startsWith("village_lm"));
     const ground = buildOuterGround(meshes);
-    const map = mapOf(village[0]?.material ?? []);
-    const mpu = LAWN_TILE_M;
+    const fallback = fallbackOf(village[0]?.material);
     const grade = GROUND_GRADE.LM_grass ?? [1.4, 1.34, 1.05];
-    const material = new MeshBasicMaterial({ map: map ?? undefined, vertexColors: true, fog: false, side: DoubleSide });
+    const material = new MeshBasicMaterial({ map: fallback ?? undefined, vertexColors: true, fog: false, side: DoubleSide });
     material.name = "M_outer_ground";
     material.color = new Color(grade[0]! * GRASS_MATCH, grade[1]! * GRASS_MATCH, grade[2]! * GRASS_MATCH);
+    // the lawn's albedo once it is in (the mesh's uv is world metres: for the census); the village's T_grass until then. No relief: unlit
+    if (fallback) bindLawnMaterial(material, 1, fallback, false);
     material.onBeforeCompile = (shader) => {
+      bindLawnUniforms(shader.uniforms);
       shader.vertexShader = shader.vertexShader
         .replace("#include <common>", "#include <common>\nvarying vec3 vOgWorld;")
         .replace("#include <project_vertex>", "#include <project_vertex>\nvOgWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;");
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", `#include <common>\nvarying vec3 vOgWorld;\n${GRASS_VARIATION_PARS}`)
-        .replace("#include <map_fragment>", `#ifdef USE_MAP\n  diffuseColor *= gvVary( map, vMapUv, vOgWorld, texture2D( map, vMapUv ) );\n#endif`);
+        .replace("#include <common>", "#include <common>\nvarying vec3 vOgWorld;")
+        .replace("void main() {", `${LAWN_ALL_PARS}\nvoid main() {`)
+        .replace("#include <map_fragment>", "#ifdef USE_MAP\n  lawnSample( vOgWorld, vec3( 0.0, 1.0, 0.0 ) );\n  diffuseColor.rgb *= lawnAlb;\n#endif");
     };
     material.customProgramCacheKey = () => "village-outer-ground";
-    if (map) {
-      // the map's own transform carries its repeat; the mesh's uv is world metres, so one tile is `mpu` metres
-      material.map = map.clone();
-      material.map.repeat.set(1 / mpu, 1 / mpu);
-      material.map.needsUpdate = true;
-    }
     const mesh = new Mesh(ground.geometry, material);
     mesh.name = "village_outer_ground";
     mesh.frustumCulled = false;
@@ -78,7 +73,7 @@ export function OuterGround({ nodes }: { nodes: VillageNodes }) {
   useLayoutEffect(
     () => () => {
       built.ground.geometry.dispose();
-      built.material.map?.dispose();
+      // (the lawn forgets it and frees its clones; never the fallback: the village's own T_grass)
       built.material.dispose();
     },
     [built],

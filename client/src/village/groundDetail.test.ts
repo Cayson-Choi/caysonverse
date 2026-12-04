@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GRAIN_SIZE, GROUND_GRAIN_MATERIALS, GROUND_PARS, GROUND_SMOOTH_MATERIAL, grainBytes, groundMapFragment } from "./groundDetail";
+import { GRAIN_SIZE, GROUND_GRAIN_MATERIALS, GROUND_LAWN_PARS, GROUND_PARS, GROUND_SMOOTH_MATERIAL, LAKE_SUN_SHARE, grainBytes, groundMapFragment, lawnMapFragment } from "./groundDetail";
 
 describe("groundDetail: close-up ground sharpness", () => {
   it("the grain is mean grey (the average colour does not change), varied and deterministic", () => {
@@ -31,5 +31,23 @@ describe("groundDetail: close-up ground sharpness", () => {
     const f = groundMapFragment(false);
     expect(f).toContain("magnified");
     expect(f).toContain("diffuseColor *= sampledDiffuseColor");
+  });
+
+  it("the lawns' map_fragment: the lawn by world position; the west hill's earth in the village; the lake's edge flattening and sun share", () => {
+    expect(GROUND_LAWN_PARS.endsWith("void main() {")).toBe(true);
+    expect(GROUND_LAWN_PARS).toContain("void lawnSample( vec3 w, vec3 ng )");
+    const village = lawnMapFragment(true, false);
+    expect(village).toContain("lawnSample( vSsWorld, ssDayN );");
+    expect(village).toContain("gEarth");
+    expect(village).not.toContain("lakeVcW");
+    // the village's live sun lights the blades (its n.l), never past the flat ground's dark side (ssDayNl 0 stays 0)
+    expect(village).toContain("if ( ssDayNl > 1e-4 ) ssDayNl = max( pow( max( dot( lawnN, uSsSunDir ), 0.0 ), 0.65 ), 1.1e-4 );");
+    const lake = lawnMapFragment(false, true);
+    expect(lake).not.toContain("gEarth");
+    expect(lake).toContain("lakeVcW");
+    expect(lake).toContain(`float lawnShare = ${LAKE_SUN_SHARE.toFixed(2)} * ssDayLit`);
+    expect(lake).not.toContain("ssDayNl = max(");
+    // no grain or smooth tap on the lawn (the scan is never magnified at its real size)
+    expect(village).not.toContain("magnified");
   });
 });

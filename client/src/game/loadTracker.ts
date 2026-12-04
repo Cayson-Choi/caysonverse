@@ -27,6 +27,11 @@ export interface LoadTracker {
   lastChange(): number;
   /** The urls in flight (for a log line when a stage gives up waiting). */
   urls(): string[];
+  /**
+   * Count a piece of work that is not a fetch as one request in flight until the returned release is called (once; later calls do
+   * nothing): a file's decoding after its fetch, when the scene must not show without it (the lawn's maps: village/lawn.ts).
+   */
+  hold(key: string): () => void;
   subscribe(listener: () => void): () => void;
 }
 
@@ -99,6 +104,15 @@ export function createLoadTracker(now: () => number = () => (typeof performance 
     ended: () => ended,
     lastChange: () => last,
     urls: () => [...inFlight.keys()],
+    hold(key) {
+      begin(key);
+      let open = true;
+      return () => {
+        if (!open) return;
+        open = false;
+        end(key);
+      };
+    },
     subscribe(l) {
       listeners.add(l);
       return () => listeners.delete(l);

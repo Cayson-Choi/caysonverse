@@ -42,6 +42,8 @@ import { LakeVillagePatch } from "../lake/PatchVillage";
 import { FallsModel } from "./falls/FallsModel";
 import { LotsVillagePatch } from "./lots/LotsVillagePatch";
 import { ExteriorDress } from "./ExteriorDress";
+import { ensureLawn } from "./lawn";
+import { pbrTierFor } from "./pbr/pbrLibrary";
 import { CafeShowcase } from "./cafe/CafeShowcase";
 import { MemorialShowcase } from "./portal/MemorialShowcase";
 import { fallsMode, fallsRuntimeFor } from "./falls/fallsConfig";
@@ -263,6 +265,11 @@ export function VillageModel({ tier }: { tier: VillageTier }) {
     };
   }, [nodes, tier, getThree]);
   const night = useNightMapWanted();
+  // the lawns' real grass scan (lawn.ts): its files start as soon as the clone is up (the entry's reveal waits for them); the lake and the
+  // outer ground bind the same maps
+  useEffect(() => {
+    void ensureLawn(gl, pbrTierFor(tier));
+  }, [gl, tier]);
   useEffect(() => {
     // Dev/E2E probe: the dressed model (draw-call and material checks). Tree-shaken in production.
     if (import.meta.env.DEV) {

@@ -60,4 +60,20 @@ describe("loadTracker: every file three is fetching, whichever manager", () => {
     for (const C of [FileLoader, ImageLoader, ImageBitmapLoader]) expect((C.prototype as unknown as { __cvTracked?: boolean }).__cvTracked).toBe(true);
     expect(loadTracker.pending()).toBeGreaterThanOrEqual(0);
   });
+
+  it("holds a piece of work as one request in flight until it is released, once", () => {
+    let t = 0;
+    const { tracker } = createLoadTracker(() => t);
+    t = 5;
+    const release = tracker.hold("lawn");
+    expect(tracker.pending()).toBe(1);
+    expect(tracker.urls()).toEqual(["lawn"]);
+    expect(tracker.lastChange()).toBe(5);
+    t = 9;
+    release();
+    release();
+    expect(tracker.pending()).toBe(0);
+    expect(tracker.ended()).toBe(1);
+    expect(tracker.lastChange()).toBe(9);
+  });
 });
