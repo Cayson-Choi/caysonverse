@@ -11,7 +11,7 @@
  *    The ends show compressed end grain, darker (end grain drinks the oil).
  *  - MEMBERS (`grainMembers`): posts, rails, beams, fascias as the village model made them, re-mapped so the grain runs along each part's
  *    own long axis (found per connected part), never stretched or turned across a post; end faces get end grain; every part its own
- *    offset and tone.
+ *    offset and tone. A member left open at its end (`capOpenEnds`: the footbridge's hexagonal handrail) gets its end face.
  *  - DANCHEONG (`dancheongBeams`, `dancheongColumns`): the painted 정자 on the village temple's own atlas (`dancheong_wood`, regions in
  *    docs/designs/village-lots-v2/tools/temple_atlas.py): 머리초 beam bands on the 창방, 석간주 columns with 주의초 at their heads.
  *
@@ -388,6 +388,149 @@ export function principalAxis(points: ReadonlyArray<V3>): [number, number, numbe
   return big < 0 ? scale(v, -1) : v;
 }
 
+/**
+ * Close the open ends of tube-like members. The village model draws its faces from both sides, so a member left open at its end (the
+ * creek footbridge's hexagonal handrail) still read as closed there: its inside faces showed. The dress is single-sided, and the end showed
+ * the water through the rail. A closed loop of boundary edges (edges of one face only, welded by position) that lies flat, across its part's
+ * long axis and at one end of it gets a fan cap facing out along the axis, in the colour of the face beside it (grainMembers then gives
+ * it end grain). Returns the faces unchanged when nothing is open.
+ */
+export function capOpenEnds(faces: BufferGeometry, weld = 1e-3): BufferGeometry {
+  const pos = faces.getAttribute("position");
+  if (!pos || pos.count < 3) return faces;
+  const nor = faces.getAttribute("normal");
+  const col = faces.getAttribute("color");
+  const arr = pos.array as ArrayLike<number>;
+  const tris = Math.floor(pos.count / 3);
+  const P = (i: number): V3 => [pos.getX(i), pos.getY(i), pos.getZ(i)];
+  const keyOf = (i: number): string => `${Math.round(arr[i * 3]! / weld)},${Math.round(arr[i * 3 + 1]! / weld)},${Math.round(arr[i * 3 + 2]! / weld)}`;
+  const edges = new Map<string, { n: number; a: number; b: number; t: number }>();
+  for (let t = 0; t < tris; t++) {
+    for (let k = 0; k < 3; k++) {
+      const a = t * 3 + k;
+      const b = t * 3 + ((k + 1) % 3);
+      const ka = keyOf(a);
+      const kb = keyOf(b);
+      if (ka === kb) continue;
+      const key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+      const e = edges.get(key);
+      if (e) e.n++;
+      else edges.set(key, { n: 1, a, b, t });
+    }
+  }
+  const adj = new Map<string, { to: string; t: number }[]>();
+  const at = new Map<string, number>();
+  const link = (from: string, to: string, t: number): void => {
+    const list = adj.get(from);
+    if (list) list.push({ to, t });
+    else adj.set(from, [{ to, t }]);
+  };
+  for (const e of edges.values()) {
+    if (e.n !== 1) continue;
+    const ka = keyOf(e.a);
+    const kb = keyOf(e.b);
+    at.set(ka, e.a);
+    at.set(kb, e.b);
+    link(ka, kb, e.t);
+    link(kb, ka, e.t);
+  }
+  if (adj.size === 0) return faces;
+  const { part, count } = connectedParts(arr, weld);
+  const pts: V3[][] = Array.from({ length: count }, () => []);
+  for (let t = 0; t < tris; t++) for (let k = 0; k < 3; k++) pts[part[t]!]!.push(P(t * 3 + k));
+  const axes: (V3 | undefined)[] = [];
+  const P2: number[] = [];
+  const N2: number[] = [];
+  const C2: number[] = [];
+  const seen = new Set<string>();
+  for (const start of adj.keys()) {
+    if (seen.has(start)) continue;
+    // walk the loop: every corner of a simple loop has exactly two boundary edges
+    const loop: string[] = [];
+    let prev = "";
+    let cur = start;
+    let t0 = -1;
+    let ok = true;
+    for (let guard = 0; guard < 256; guard++) {
+      const next = adj.get(cur)!;
+      if (next.length !== 2) {
+        ok = false;
+        break;
+      }
+      loop.push(cur);
+      seen.add(cur);
+      const step = next[0]!.to !== prev ? next[0]! : next[1]!;
+      if (t0 < 0) t0 = step.t;
+      prev = cur;
+      cur = step.to;
+      if (cur === start) break;
+      if (seen.has(cur)) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok || cur !== start || loop.length < 3) continue;
+    const ring = loop.map((k) => P(at.get(k)!));
+    let c: V3 = [0, 0, 0];
+    for (const p of ring) c = add(c, p);
+    c = scale(c, 1 / ring.length);
+    // Newell's normal (the loop's plane), its flatness and size
+    let nn: V3 = [0, 0, 0];
+    for (let i = 0; i < ring.length; i++) nn = add(nn, cross(sub(ring[i]!, c), sub(ring[(i + 1) % ring.length]!, c)));
+    if (len(nn) < 1e-7) continue;
+    const n = norm(nn);
+    let radius = 0;
+    let off = 0;
+    for (const p of ring) {
+      radius = Math.max(radius, len(sub(p, c)));
+      off = Math.max(off, Math.abs(dot(sub(p, c), n)));
+    }
+    if (off > Math.max(0.004, radius * 0.12)) continue;
+    const id = part[t0]!;
+    const ax = (axes[id] ??= principalAxis(pts[id]!));
+    if (Math.abs(dot(n, ax)) < 0.8) continue;
+    // at one end of the part, along its axis
+    let lo = Infinity;
+    let hi = -Infinity;
+    let mid: V3 = [0, 0, 0];
+    for (const p of pts[id]!) {
+      const s = dot(p, ax);
+      lo = Math.min(lo, s);
+      hi = Math.max(hi, s);
+      mid = add(mid, p);
+    }
+    mid = scale(mid, 1 / pts[id]!.length);
+    const sc = dot(c, ax);
+    const slack = Math.max(0.05, (hi - lo) * 0.05);
+    if (sc - lo > slack && hi - sc > slack) continue;
+    const out = scale(ax, dot(sub(c, mid), ax) >= 0 ? 1 : -1);
+    const face = dot(n, out) >= 0 ? n : scale(n, -1);
+    const tone: V3 = col ? [col.getX(t0 * 3), col.getY(t0 * 3), col.getZ(t0 * 3)] : [1, 1, 1];
+    for (let i = 0; i < ring.length; i++) {
+      let a = ring[i]!;
+      let b = ring[(i + 1) % ring.length]!;
+      if (dot(cross(sub(a, c), sub(b, c)), face) < 0) [a, b] = [b, a];
+      for (const v of [c, a, b]) {
+        P2.push(v[0], v[1], v[2]);
+        N2.push(face[0], face[1], face[2]);
+        C2.push(tone[0], tone[1], tone[2]);
+      }
+    }
+  }
+  if (P2.length === 0) return faces;
+  const join = (src: ArrayLike<number>, extra: number[]): Float32Array => {
+    const o = new Float32Array(src.length + extra.length);
+    o.set(src as ArrayLike<number>);
+    o.set(extra, src.length);
+    return o;
+  };
+  const g = new BufferGeometry();
+  g.setAttribute("position", new Float32BufferAttribute(join(arr, P2), 3));
+  if (nor) g.setAttribute("normal", new Float32BufferAttribute(join(nor.array as ArrayLike<number>, N2), 3));
+  if (col) g.setAttribute("color", new Float32BufferAttribute(join(col.array as ArrayLike<number>, C2), 3));
+  return g;
+}
+
 export interface MemberLook {
   /** The set's tile (m). */
   tile: number;
@@ -411,7 +554,8 @@ export interface MemberLook {
  * connected part's long axis: a face along the axis gets (along the axis, across it in the face's plane) in metres / tile; a face across
  * the axis (a post's top, a rail's end) gets end grain. Adds a per-part tone in `color` (× a shade on the end grain).
  */
-export function grainMembers(faces: BufferGeometry, look: MemberLook): BufferGeometry {
+export function grainMembers(open: BufferGeometry, look: MemberLook): BufferGeometry {
+  const faces = capOpenEnds(open);
   const pos = faces.getAttribute("position");
   const nor = faces.getAttribute("normal");
   const src = look.ref ? faces.getAttribute("color") : undefined;

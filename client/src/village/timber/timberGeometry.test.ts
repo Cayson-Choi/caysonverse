@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BufferGeometry, Float32BufferAttribute } from "three";
-import { BOARD_LOOK, DANCHEONG, PINE_BOARDS, PINE_PITCH, boardsGeometry, connectedParts, deckBoards, grainMembers, hash01, principalAxis, profileAt, regionUv, rowV, toneOf } from "./timberGeometry";
+import { BOARD_LOOK, DANCHEONG, PINE_BOARDS, PINE_PITCH, boardsGeometry, capOpenEnds, connectedParts, deckBoards, grainMembers, hash01, principalAxis, profileAt, regionUv, rowV, toneOf } from "./timberGeometry";
 
 /** An axis-aligned box as an unindexed triangle soup (12 triangles, outward normals). */
 function boxSoup(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): { P: number[]; N: number[] } {
@@ -164,5 +164,70 @@ describe("timberGeometry", () => {
     expect(pv).toBeCloseTo(0.94, 6);
     // clamped
     expect(regionUv("rafter", 2, -1)).toEqual(regionUv("rafter", 1, 0));
+  });
+});
+
+/** An open hexagonal tube along z (six sides, no ends), as the footbridge's handrail comes in village.glb. */
+function hexTube(z0: number, z1: number, r = 0.05): BufferGeometry {
+  const P: number[] = [];
+  const N: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    const a0 = (i * Math.PI) / 3;
+    const a1 = ((i + 1) * Math.PI) / 3;
+    const p = (a: number, z: number) => [r * Math.cos(a), 1 + r * Math.sin(a), z];
+    const nm = [Math.cos((a0 + a1) / 2), Math.sin((a0 + a1) / 2), 0];
+    for (const v of [p(a0, z0), p(a0, z1), p(a1, z1), p(a0, z0), p(a1, z1), p(a1, z0)]) {
+      P.push(v[0]!, v[1]!, v[2]!);
+      N.push(nm[0]!, nm[1]!, nm[2]!);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute("position", new Float32BufferAttribute(P, 3));
+  g.setAttribute("normal", new Float32BufferAttribute(N, 3));
+  return g;
+}
+
+describe("capOpenEnds: a member open at its end (the footbridge's handrail)", () => {
+  it("closes both ends of an open tube with caps facing out along it", () => {
+    const g = capOpenEnds(hexTube(0, 2));
+    const p = g.getAttribute("position");
+    const n = g.getAttribute("normal");
+    expect(p.count).toBe(36 + 2 * 6 * 3);
+    const ends = { lo: 0, hi: 0 };
+    for (let t = 12; t < p.count / 3; t++) {
+      const v = (k: number): [number, number, number] => [p.getX(t * 3 + k), p.getY(t * 3 + k), p.getZ(t * 3 + k)];
+      const [a, b, c] = [v(0), v(1), v(2)];
+      const z = (a[2] + b[2] + c[2]) / 3;
+      expect(Math.abs(z) < 1e-6 || Math.abs(z - 2) < 1e-6).toBe(true);
+      const nz = n.getZ(t * 3);
+      expect(nz).toBeCloseTo(z > 1 ? 1 : -1, 5);
+      if (z > 1) ends.hi++;
+      else ends.lo++;
+      // wound to face its normal (single-sided)
+      const gz = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      expect(gz * nz).toBeGreaterThan(0);
+    }
+    expect(ends).toEqual({ lo: 6, hi: 6 });
+  });
+
+  it("leaves closed parts, and an open face lying along its part, as they are", () => {
+    const box = boxSoup(0, 0, 0, 0.1, 0.1, 2);
+    const g = new BufferGeometry();
+    g.setAttribute("position", new Float32BufferAttribute(box.P, 3));
+    g.setAttribute("normal", new Float32BufferAttribute(box.N, 3));
+    expect(capOpenEnds(g)).toBe(g);
+    // one board face, long in x: its open edge loop lies along the part (its plane's normal across the axis)
+    const f = new BufferGeometry();
+    f.setAttribute("position", new Float32BufferAttribute([0, 0, 0, 2, 0, 0, 2, 0, 0.15, 0, 0, 0, 2, 0, 0.15, 0, 0, 0.15], 3));
+    f.setAttribute("normal", new Float32BufferAttribute(Array.from({ length: 6 }, () => [0, 1, 0]).flat(), 3));
+    expect(capOpenEnds(f)).toBe(f);
+  });
+
+  it("grainMembers gives the caps end grain and the part's tone", () => {
+    const out = grainMembers(hexTube(0, 2), { tile: 1, grain: "u", seed: 3, spread: 0, endShade: 0.7 });
+    const c = out.getAttribute("color");
+    expect(out.getAttribute("position").count).toBe(72);
+    // the side's colour vs a cap's: the cap is the end-grain shade of it
+    expect(c.getX(40) / c.getX(0)).toBeCloseTo(0.7, 3);
   });
 });
