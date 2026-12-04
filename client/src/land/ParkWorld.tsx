@@ -41,7 +41,7 @@ import { WheelWorld } from "./WheelWorld";
 import { MoonBoatWorld } from "./MoonBoatWorld";
 import { DropTowerWorld } from "./DropTowerWorld";
 import { Shops } from "./ParkShops";
-import { holdParkSet, holdParkSurfaces, loadParkSurfaceSets, ParkSurfaceContext, parkSurfaceTier, useParkSurfaceSets } from "./parkSurfaces";
+import { holdParkSet, loadParkSurfaceSets, ParkSurfaceContext, parkSurfaceTier, useParkSurfaceSets } from "./parkSurfaces";
 import { ParkMountains, ParkScenery } from "./ParkScenery";
 import { ParkProps } from "./ParkProps";
 import { ParkBenches } from "./ParkBenches";
@@ -551,16 +551,15 @@ function ParkReadyProbe() {
 
 export function ParkWorld({ tier }: { tier: VillageTier }) {
   const gl = useThree((s) => s.gl);
-  // the buildings' library sets: loading since the gate came near (maybePreloadPark); here they start with the park's other files when
-  // the gate was skipped (a reload in the park)
+  // the buildings' library sets: warmed into the cache since the gate came near (maybePreloadPark; not when the gate was skipped, a reload
+  // in the park); the visit's load and holds start here, beside the park's other files (before they suspend this first render). The visit
+  // lasts as long as VillageScene's ParkArea.
   loadParkSurfaceSets(parkSurfaceTier(tier), gl);
   useParkAssets(isTouchDevice);
   const surfaces = useParkSurfaceSets(tier, gl);
   const all = useLoader(TextureLoader, ALL_PARK_URLS) as Texture[];
   const pine = useLoader(TextureLoader, PINE_URL) as Texture;
   const env = useSkyEnv();
-  // the visit holds the library sets it loaded; a while after the park unmounts they go (and a failed load is tried again next visit)
-  useEffect(() => holdParkSurfaces(), []);
   // (the veil lifts in ParkReadyProbe: once the park has really been DRAWN, not merely mounted)
   return (
     <ParkSurfaceContext value={surfaces}>

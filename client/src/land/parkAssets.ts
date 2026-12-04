@@ -9,7 +9,7 @@ import { parkGateDoor } from "@caysonverse/shared/village/parkArea";
 import { isTouchDevice } from "../device";
 import { ALL_PARK_URLS } from "./pbr";
 import { rideBuildsStarted, startRideBuilds, useRideBuilds } from "./rideBuild";
-import { loadParkSurfaceSets, parkSurfacesStarted, parkSurfaceTier } from "./parkSurfaces";
+import { parkSurfacesOutOfRange, parkSurfaceTier, warmParkSurfaceSets } from "./parkSurfaces";
 import type { VillageTier } from "../village/villageModelPrep";
 import { WHEEL_FRAME_URL, WHEEL_GONDOLA_URL, WHEEL_ROTOR_URL } from "./WheelWorld";
 
@@ -70,16 +70,19 @@ export function useParkAssets(touch: boolean): void {
 /** How near the gate (m) a player must come before the park's files start loading. */
 export const PRELOAD_RANGE_M = 160;
 
+let gatePad: { x: number; z: number } | null = null;
 /**
  * Called every frame in the village: starts the park's downloads (once per page) when the player is within PRELOAD_RANGE_M of the gate,
- * and the buildings' library sets at the park's tier for `quality` (parkSurfaces.ts: loaded before the reveal without lengthening the
- * entry's loading screen; again after a visit has let them go).
+ * and warms the buildings' library sets at the park's tier for `quality` into the cache (parkSurfaces.ts: in before the reveal without
+ * lengthening the park's loading screen; no holds; once an approach — again only after the player has been out of range).
  */
 export function maybePreloadPark(x: number, z: number, gl?: WebGLRenderer, quality?: VillageTier): void {
-  const ptier = gl && quality ? parkSurfaceTier(quality) : null;
-  if ((started && rideBuildsStarted() && (!ptier || parkSurfacesStarted(ptier))) || !Number.isFinite(x) || !Number.isFinite(z)) return;
-  const g = parkGateDoor().pad;
-  if (Math.hypot(x - g.x, z - g.z) > PRELOAD_RANGE_M) return;
-  preloadPark(isTouchDevice);
-  if (gl && ptier) loadParkSurfaceSets(ptier, gl);
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+  const g = (gatePad ??= parkGateDoor().pad);
+  if (Math.hypot(x - g.x, z - g.z) > PRELOAD_RANGE_M) {
+    parkSurfacesOutOfRange();
+    return;
+  }
+  if (!started || !rideBuildsStarted()) preloadPark(isTouchDevice);
+  if (gl && quality) warmParkSurfaceSets(parkSurfaceTier(quality), gl);
 }

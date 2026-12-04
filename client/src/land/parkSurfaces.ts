@@ -16,14 +16,16 @@
  *                             was a near-black blur that read as one flat dark slab; their designed tint was this terracotta)
  *            roof_slate       the ticket booth's blue slates: the park wall's towers' own slate and blue (the castle keeps it loaded)
  *
- * The sets start loading as the gate comes near, with the park's other files (parkAssets.ts maybePreloadPark), and the park is not
- * revealed before they are in (ParkWorld suspends on them through `useParkSurfaceSets`). roof_clay_tile is the one set the village does
- * not already hold there (its school lot loads it only nearby): the park fetches it (1.4 MB at 1k).
+ * The sets are warmed into the library's cache as the gate comes near, with the park's other files (parkAssets.ts maybePreloadPark: no
+ * holds, once an approach), and the park is not revealed before they are in (ParkWorld suspends on them through `useParkSurfaceSets`).
+ * roof_clay_tile is the one set the village does not already keep there (its school lot loads it only nearby): the park fetches it (1.4 MB
+ * at 1k).
  *
- * A visit HOLDS its sets (the lot banks' holder count, lotTextures.ts), from their first load to a while after the park unmounts
- * (holdParkSurfaces): a bank letting go of one on the way in does not free it under the park. When the visit ends the holds go: the sets
- * the park brought in, or that a bank held (it would have freed them), are freed; the buildings dispose their repeat clones with their
- * materials (disposeSurfaceMaterial). So a walk village → park → village leaves the GPU as it was, and the next visit uploads one copy.
+ * A visit HOLDS its sets (the lot banks' holder count, lotTextures.ts), from ParkWorld's first render to a while after the park's area
+ * (VillageScene's ParkArea, holdParkSurfaces) unmounts: a bank letting go of one on the way in does not free it under the park. When the
+ * visit ends the holds go: the sets the park brought in, or that someone held (theirs to free), are freed; the buildings dispose their
+ * repeat clones with their materials (disposeSurfaceMaterial). So a walk village → park → village leaves the GPU as it was, and the next
+ * visit uploads one copy. The castle walls keep their two sets (keepPbrSet): never freed under them.
  */
 import { createContext, use, useContext } from "react";
 import { Color, MeshStandardMaterial, type WebGLRenderer } from "three";
@@ -44,75 +46,149 @@ export function parkSurfaceTier(tier: VillageTier): PbrTier {
 
 /** A promise React's `use` reads synchronously once it has settled (the status fields React itself writes on a thenable). */
 type Tracked<T> = Promise<T> & { status?: "pending" | "fulfilled" | "rejected"; value?: T; reason?: unknown };
+/** The visit's load of the buildings' sets, per tier (the gate's warm keeps none: it only fills the library's cache). */
 const tracked = new Map<PbrTier, Tracked<ParkSurfaceSets | null>>();
 
-/** The library sets this visit holds (by `id@tier`); `free`: freed for good when the visit ends. */
-const visitHolds = new Map<string, { id: string; tier: PbrTier; free: boolean }>();
+/** Sets the park brought into the cache (not loaded before the warm's or a visit's first ask): a visit's end frees them. */
+const brought = new Set<string>();
+/** The library sets this visit holds (by `id@tier`): the hold's load, and whether the visit's end frees the set. */
+interface VisitHold {
+  id: string;
+  tier: PbrTier;
+  free: boolean;
+  set: Promise<PbrSet>;
+}
+const visitHolds = new Map<string, VisitHold>();
 
+function note(id: string, tier: PbrTier): void {
+  if (!pbrSetCached(id, tier)) brought.add(`${id}@${tier}`);
+}
+
+/** Holds that never free (keepPbrSet), by `id@tier`: counted apart from the holds that do. */
+const keeps = new Map<string, number>();
 /**
- * A library set for the park, held for the visit (the buildings' sets, the fountain's granite, the lamps' iron). When the visit ends it
- * is freed if the park brought it in or a bank held it (and so would have freed it); a set others keep loaded without holding it (the
- * village castle wall's ashlar) stays loaded.
+ * Hold a library set without ever freeing it (the castle walls, village and park side): others' let-go no longer frees it under the
+ * holder, and the holder's own going leaves it loaded (the village's exterior dress still uses some of these sets without holding them;
+ * fix/tex-wood makes it a holder). Not counted in a visit's snapshot below, so the snapshot keeps protecting those unheld users.
  */
-export function holdParkSet(id: string, tier: PbrTier, gl: WebGLRenderer): Promise<PbrSet> {
+export function keepPbrSet(id: string, tier: PbrTier, gl: WebGLRenderer): Promise<PbrSet> {
   const key = `${id}@${tier}`;
-  if (visitHolds.has(key)) return getPbrSet(id, tier, gl);
-  visitHolds.set(key, { id, tier, free: !pbrSetCached(id, tier) || pbrSetHolders(id, tier) > 0 });
+  keeps.set(key, (keeps.get(key) ?? 0) + 1);
   return holdPbrSet(id, tier, gl);
+}
+/** Let go of a keepPbrSet (the set stays loaded). */
+export function unkeepPbrSet(id: string, tier: PbrTier): void {
+  const key = `${id}@${tier}`;
+  const n = (keeps.get(key) ?? 1) - 1;
+  if (n > 0) keeps.set(key, n);
+  else keeps.delete(key);
+  letGoPbrSet(id, tier, false);
 }
 
 /**
- * All the sets at a tier, once a visit (null if one failed: the buildings then keep their plain materials). The settled promise is kept
- * for the visit, a failed one too: every render of the park finds it settled (a new load each render would suspend the whole park on
- * every render). The visit's end forgets it: the next visit tries again.
+ * A library set for the park, held for the visit (the buildings' sets, the fountain's granite, the lamps' iron); once a visit (every
+ * later call returns the same load: a failed set is not fetched again on each render). When the visit ends it is freed if the park
+ * brought it in or someone held it (to free it) at the visit's first hold, so it is theirs to free; a set others keep loaded without
+ * holding it stays (as do the keepers' sets: keepPbrSet does not count here). That snapshot stays until every village user of these sets
+ * holds them (the castle walls keep theirs; ExteriorDress holds from fix/tex-wood): then the visit can always free.
+ */
+export function holdParkSet(id: string, tier: PbrTier, gl: WebGLRenderer): Promise<PbrSet> {
+  const key = `${id}@${tier}`;
+  let h = visitHolds.get(key);
+  if (!h) {
+    note(id, tier);
+    h = { id, tier, free: brought.has(key) || pbrSetHolders(id, tier) > (keeps.get(key) ?? 0), set: holdPbrSet(id, tier, gl) };
+    h.set.catch(() => undefined);
+    visitHolds.set(key, h);
+  }
+  return h.set;
+}
+
+/**
+ * The visit's sets (ParkWorld, every render): null if one failed (the buildings then keep their plain materials). The first render
+ * starts the visit's own load from the library, holding each set (a set the gate's warm brought in is there already; one whose warm
+ * failed left the cache, so it is fetched again: the retry). The settled load is kept for the visit, a failed one too: every render finds
+ * it settled (a new load each render would suspend the whole park on every render). While no park area is mounted (the first render,
+ * one that never commits) the visit ends a while later unless one is.
  */
 export function loadParkSurfaceSets(tier: PbrTier, gl: WebGLRenderer): Tracked<ParkSurfaceSets | null> {
   let p = tracked.get(tier);
   if (!p) {
-    const made: Tracked<ParkSurfaceSets | null> = Promise.all(PARK_SURFACE_SET_IDS.map((id) => holdParkSet(id, tier, gl)))
+    const load: Tracked<ParkSurfaceSets | null> = Promise.all(PARK_SURFACE_SET_IDS.map((id) => holdParkSet(id, tier, gl)))
       .then((sets) => Object.fromEntries(PARK_SURFACE_SET_IDS.map((id, i) => [id, sets[i]!])) as unknown as ParkSurfaceSets)
       .catch((e: unknown) => {
         if (import.meta.env.DEV) console.warn("[park surfaces] library sets failed", e);
         return null;
       });
-    made.status = "pending";
-    void made.then((v) => {
-      made.status = "fulfilled";
-      made.value = v;
+    load.status = "pending";
+    void load.then((v) => {
+      load.status = "fulfilled";
+      load.value = v;
     });
-    tracked.set(tier, made);
-    p = made;
+    tracked.set(tier, (p = load));
   }
+  if (mounted === 0) armVisitEnd();
   return p;
 }
 
-/** Whether this tier's sets are loading or in (since the gate came near, or for this visit). */
-export function parkSurfacesStarted(tier: PbrTier): boolean {
-  return tracked.has(tier);
+let warmArmed = true;
+/**
+ * The gate's preload (parkAssets.ts, within PRELOAD_RANGE_M): the sets into the library's cache before the gate is pressed, so they do
+ * not lengthen the park's loading screen. Holds and keeps nothing (a visit asks the library again and takes its holds: never a stale set
+ * a bank has freed since, never a failed warm); once an approach: again only after the player has left the range (parkSurfacesOutOfRange)
+ * — not when a visit ends at the gate, which has just let them go.
+ */
+export function warmParkSurfaceSets(tier: PbrTier, gl: WebGLRenderer): void {
+  if (!warmArmed) return;
+  warmArmed = false;
+  for (const id of PARK_SURFACE_SET_IDS) {
+    note(id, tier);
+    getPbrSet(id, tier, gl).catch(() => undefined); // (a failure leaves the cache: the visit fetches it again)
+  }
+}
+/** The player is out of the preload's range: the next approach warms the sets again. */
+export function parkSurfacesOutOfRange(): void {
+  warmArmed = true;
 }
 
-/** How long (ms) after the park unmounted its sets go: a remount (a quality tier change, a boundary's retry) finds them still there. */
+/** How long (ms) after the park area unmounted its sets go: a remount (a quality tier change, a boundary's retry) finds them still there. */
 export const PARK_SURFACE_KEEP_MS = 3000;
 let mounted = 0;
-/** Held while the park is mounted (ParkWorld's effect; returns its release). A while after the last release the visit ends. */
+/** The one pending end of the visit (a new mount cancels it, the last unmount starts it again). */
+let endTimer: ReturnType<typeof setTimeout> | undefined;
+function armVisitEnd(): void {
+  clearTimeout(endTimer);
+  endTimer = setTimeout(() => {
+    endTimer = undefined;
+    if (mounted === 0) endParkSurfaceVisit();
+  }, PARK_SURFACE_KEEP_MS);
+}
+/**
+ * Held while the park's area is mounted (VillageScene's ParkArea: from the press of the gate, through the park's loading, to the way out;
+ * returns its release). A while after the last release the visit ends. Leaving the park at the gate is no new approach (warmParkSurfaceSets).
+ */
 export function holdParkSurfaces(): () => void {
   mounted++;
+  warmArmed = false;
+  clearTimeout(endTimer);
+  endTimer = undefined;
   let held = true;
   return () => {
     if (!held) return;
     held = false;
     mounted--;
-    setTimeout(() => {
-      if (mounted === 0) endParkSurfaceVisit();
-    }, PARK_SURFACE_KEEP_MS);
+    if (mounted === 0) armVisitEnd();
   };
 }
 
-/** The visit is over: forget the loads (a failed one is tried again next time) and let go of every set it held. */
+/** The visit is over: forget its loads (a failed one is tried again next time) and let go of every set it held. */
 export function endParkSurfaceVisit(): void {
+  clearTimeout(endTimer);
+  endTimer = undefined;
   tracked.clear();
   for (const h of visitHolds.values()) letGoPbrSet(h.id, h.tier, h.free);
   visitHolds.clear();
+  brought.clear();
 }
 
 /**

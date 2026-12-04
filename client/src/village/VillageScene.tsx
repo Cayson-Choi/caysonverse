@@ -123,6 +123,7 @@ import { startRideAudio } from "../land/coasterAudio";
 import { boardRide } from "../land/rideBoardWalk";
 import { armRide, armedRide, takeArmedRide } from "../land/rideBoard";
 import { maybePreloadPark } from "../land/parkAssets";
+import { holdParkSurfaces } from "../land/parkSurfaces";
 
 /**
  * 케이슨 마을 — the village scene (Task 4). A `PlayShell` on the village map under the village's afternoon
@@ -234,6 +235,9 @@ function ParkArea({ tier, pose }: { tier: VillageTier; pose: Pose }) {
   useEffect(() => {
     uncoverVillage();
   }, []);
+  // The visit's hold on the buildings' library sets (parkSurfaces.ts): from the gate press through the park's loading, so a ParkWorld still
+  // suspended (or failed into the boundary) counts as in the park; a while after this area unmounts, the sets the park brought go.
+  useEffect(() => holdParkSurfaces(), []);
   // Through the gate, the view turns with the visitor: the camera behind them, looking into the park (owner 2026-11-21: one arrived
   // looking back at the arch). Only on an arrival - someone who reloads deep in the park keeps the view they had.
   useEffect(() => {
