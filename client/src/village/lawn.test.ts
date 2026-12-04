@@ -60,6 +60,7 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     expect(lawnUniforms.uLawnRelief.value).toBe(0);
     expect(lawnUniforms.uLawnGain.value.toArray()).toEqual([1, 1, 1]);
     expect(lawnUniforms.uLawnNormal.value).toBe(LAWN_FLAT_NORMAL);
+    expect(lawnUniforms.uLawnSheen.value).toBe(0); // no mown sheen on the old texture
     m.dispose();
   });
 
@@ -80,6 +81,7 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     expect(lawnUniforms.uLawnTile.value).toBe(LAWN.tileM);
     expect(lawnUniforms.uLawnRelief.value).toBe(LAWN.relief);
     expect(lawnUniforms.uLawnGain.value.toArray()).toEqual([...LAWN.gain]);
+    expect(lawnUniforms.uLawnSheen.value).toBe(LAWN.sheen);
     // switching back frees the clones and gives the material its own texture back
     const clone = m.map!;
     const freed = vi.fn();
@@ -87,6 +89,7 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     activate(null);
     expect(m.map).toBe(own);
     expect(freed).toHaveBeenCalledTimes(1);
+    expect(lawnUniforms.uLawnSheen.value).toBe(0);
     m.dispose();
   });
 
@@ -157,6 +160,7 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     expect(own.uLawnTile.value).toBe(LAWN.tileM);
     expect(own.uLawnRelief.value).toBe(LAWN.relief);
     expect(own.uLawnNormal).not.toBe(lawnUniforms.uLawnNormal);
+    expect(own.uLawnSheen.value).toBe(LAWN.sheen);
   });
 
   it("the light tier (phone) loads only the 1K albedo: no normal download, the flat normal, no relief", async () => {
@@ -194,6 +198,14 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     // the tufts fade out by the pixel's footprint (no shimmer far off)
     expect(LAWN_PARS).toContain("( 1.0 - smoothstep( 0.12, 0.35, fp ) )");
     expect(LAWN_PARS).toContain("( 1.0 - smoothstep( 0.05, 0.14, fp ) )");
+    // the mown swaths' sheen: on flat ground, faded by the footprint, off where a material says LAWN_NO_SHEEN (the park's own passes)
+    const sheen = LAWN_PARS.slice(LAWN_PARS.indexOf("#ifndef LAWN_NO_SHEEN"));
+    expect(sheen).toContain("lawnAlb *= 1.0 + uLawnSheen * sh * sk * vec3( 1.0, 0.92, 0.7 );");
+    expect(sheen.indexOf("uLawnSheen * sh")).toBeLessThan(sheen.indexOf("#endif"));
+    expect(sheen).toContain("smoothstep( 0.95, 0.99, abs( ng.y ) ) * ( 1.0 - smoothstep( 0.3, 0.7, fp ) ) * ( 1.0 - 0.7 * smoothstep( 0.3, 0.8, ve.y ) )");
+    expect(sheen).toContain("sk *= 0.3 + 0.7 * smoothstep( 0.3, 0.7, gvNoise( w.xz * 0.014 + 4.4 ) );");
+    expect(LAWN.sheen).toBeGreaterThan(0);
+    expect(LAWN.sheen).toBeLessThanOrEqual(0.25);
     // the slopes blend two side projections by the smooth normal: no seam where a face turns
     expect(LAWN_PARS).toContain("smoothstep( - 0.2, 0.2, ( ax - az ) / max( ax + az, 1e-4 ) )");
     // the tile is the library's measured size for the scan

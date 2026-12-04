@@ -32,6 +32,8 @@ export const LAWN = {
   gain: [0.76, 1.12, 0.62] as readonly [number, number, number],
   /** How strongly the blades tilt the normal (1 = the scan's own). */
   relief: 1.0,
+  /** The mown swaths' sheen: the brightness swing between a swath seen with the blades and against them (each way). */
+  sheen: 0.18,
   /** The village lawn's own tile in the fallback (T_grass: 3 m a uv unit, measured). */
   fallbackTileM: 3,
 } as const;
@@ -52,6 +54,7 @@ export const lawnUniforms = {
   uLawnGain: { value: new Vector3(1, 1, 1) },
   uLawnTile: { value: LAWN.fallbackTileM as number },
   uLawnRelief: { value: 0 },
+  uLawnSheen: { value: 0 },
 };
 
 /** Bind the shared uniforms onto a shader (onBeforeCompile). */
@@ -71,6 +74,7 @@ uniform sampler2D uLawnNormal;
 uniform vec3 uLawnGain;
 uniform float uLawnTile;
 uniform float uLawnRelief;
+uniform float uLawnSheen;
 vec3 lawnAlb;
 vec3 lawnTilt;
 vec3 lawnN;
@@ -163,6 +167,8 @@ void lawnSample( vec3 w, vec3 ng ) {
   // Each centred on 1 (the mean stays the graded green).
   float m = gvNoise( w.xz * 0.011 ) * 0.6 + gvNoise( w.xz * 0.043 + 9.0 ) * 0.4 - 0.5;
   float p = gvNoise( w.xz * 0.14 + 5.1 ) - 0.5;
+  // ~14 m drifts between a sunnier yellow-green and a cooler blue-green
+  float h = gvNoise( w.xz * 0.07 + 1.9 ) - 0.5;
   float c = gvNoise( w.xz * 0.31 + 2.3 ) - 0.5;
   // tufts (~1.2 m and ~0.45 m, on a turned grid): the light and dark stands a real lawn shows from a few metres, which the scan's even
   // 1.4 m tile lacks (the lawn read as one flat carpet from the follow camera); each fades out where a pixel spans a good part of one,
@@ -170,7 +176,28 @@ void lawnSample( vec3 w, vec3 ng ) {
   vec2 tq = mat2( 0.8, 0.6, - 0.6, 0.8 ) * w.xz;
   float fp = max( length( dwx.xz ), length( dwy.xz ) );
   float t = ( gvNoise( tq * 0.83 + 7.3 ) - 0.5 ) * 0.4 * ( 1.0 - smoothstep( 0.12, 0.35, fp ) ) + ( gvNoise( tq * 2.2 + 3.9 ) - 0.5 ) * 0.6 * ( 1.0 - smoothstep( 0.05, 0.14, fp ) );
-  lawnAlb = a * uLawnGain * ( 1.0 + m * vec3( 0.75, 0.62, 0.7 ) ) * ( 1.0 + p * vec3( 0.62, 0.44, 0.2 ) ) * ( 1.0 + 0.26 * c ) * ( 1.0 + t * vec3( 0.42, 0.34, 0.2 ) );
+  lawnAlb = a * uLawnGain * ( 1.0 + m * vec3( 0.75, 0.62, 0.7 ) ) * ( 1.0 + p * vec3( 0.8, 0.6, 0.3 ) ) * ( 1.0 + h * vec3( 0.36, 0.1, - 0.4 ) ) * ( 1.0 + 0.3 * c ) * ( 1.0 + t * vec3( 0.42, 0.34, 0.2 ) );
+#ifndef LAWN_NO_SHEEN
+  // mown swaths (1.6 m) in two directions meeting along soft, wandering borders: blades laid away from the eye look lighter, toward it
+  // darker, so the stripes swap as the camera turns (a real lawn's sheen); none seen square across. Soft-edged, only on near-flat ground
+  // (gone past ~18 degrees: no stripes up a hill), faded toward a top-down view and where a pixel spans a good part of a swath (no
+  // shimmer far off). 케이슨랜드 has its own mower passes.
+  {
+    // the eye's direction along the ground (shorter toward a top-down view: the sheen goes with it), fainter again from high up (a lawn
+    // seen from above must not read as a sports pitch), and mown in some stretches more than others (~70 m patches: never one uniform grid)
+    vec3 ve = normalize( cameraPosition - w );
+    vec2 vh = ve.xz;
+    float sk = smoothstep( 0.95, 0.99, abs( ng.y ) ) * ( 1.0 - smoothstep( 0.3, 0.7, fp ) ) * ( 1.0 - 0.7 * smoothstep( 0.3, 0.8, ve.y ) );
+    sk *= 0.3 + 0.7 * smoothstep( 0.3, 0.7, gvNoise( w.xz * 0.014 + 4.4 ) );
+    const vec2 d1 = vec2( 0.9659, 0.2588 );
+    const vec2 d2 = vec2( 0.4226, 0.9063 );
+    float k = smoothstep( 0.42, 0.58, gvNoise( w.xz * 0.017 + 6.2 ) );
+    float s1 = smoothstep( - 0.5, 0.5, sin( dot( w.xz, vec2( - d1.y, d1.x ) ) * 1.96 + 1.2 * gvNoise( w.xz * 0.06 ) ) ) * 2.0 - 1.0;
+    float s2 = smoothstep( - 0.5, 0.5, sin( dot( w.xz, vec2( - d2.y, d2.x ) ) * 1.96 + 1.2 * gvNoise( w.xz * 0.06 + 3.0 ) ) ) * 2.0 - 1.0;
+    float sh = mix( s1 * dot( vh, d1 ), s2 * dot( vh, d2 ), k );
+    lawnAlb *= 1.0 + uLawnSheen * sh * sk * vec3( 1.0, 0.92, 0.7 );
+  }
+#endif
   lawnTilt = tilt;
 }
 // the light map's uv change per metre of ground (from the screen derivatives; exact on a flat triangle): for lawnNightRelief
@@ -183,8 +210,9 @@ void lawnLightmapFrame( vec2 lmUv, vec3 w ) {
   lawnLmJ = abs( det ) > 1e-12 ? mat2( ( ux * wy.y - uy * wx.y ) / det, ( uy * wx.x - ux * wy.x ) / det ) : mat2( 0.0 );
 }
 // The night's relief on the blades (× the night light): the light's direction read off the night map's own slope (brighter toward a lamp;
-// a lamp about 3.2 m up, its pool's falloff giving the distance), the blades' n.l against the flat ground's. Moonlight (no slope): from above.
-float lawnNightRelief( sampler2D m, vec2 uv, vec3 l0, vec3 ng, vec3 nl ) {
+// a lamp about 3.2 m up, its pool's falloff giving the distance), the blades' n.l against the flat ground's. Where the night map is flat
+// (away from the lamps) the light is the moon's (moon: the live shadows' direction at night), so the whole lawn keeps its blades.
+float lawnNightRelief( sampler2D m, vec2 uv, vec3 l0, vec3 ng, vec3 nl, vec3 moon ) {
   const vec3 luma = vec3( 0.2126, 0.7152, 0.0722 );
   const float h = 0.5;
   const float lampH = 3.2;
@@ -195,7 +223,8 @@ float lawnNightRelief( sampler2D m, vec2 uv, vec3 l0, vec3 ng, vec3 nl ) {
   float rel = length( g );
   // a point light's pool: |grad I| / I = 3 r / (r^2 + H^2), solved for the distance r (the near root; the far side of the peak: r = H)
   float r = 2.0 * rel * lampH * lampH / ( 3.0 + sqrt( max( 9.0 - 4.0 * rel * rel * lampH * lampH, 0.0 ) ) );
-  vec3 L = normalize( vec3( g.x, 0.0, g.y ) * ( r / max( rel, 1e-4 ) ) + vec3( 0.0, lampH, 0.0 ) );
+  vec3 lamp = normalize( vec3( g.x, 0.0, g.y ) * ( r / max( rel, 1e-4 ) ) + vec3( 0.0, lampH, 0.0 ) );
+  vec3 L = normalize( mix( normalize( vec3( moon.x, max( moon.y, 0.35 ), moon.z ) ), lamp, smoothstep( 0.03, 0.2, rel ) ) );
   float ratio = max( dot( nl, L ), 0.0 ) / max( dot( ng, L ), 0.2 );
   return clamp( ratio, 0.45, 1.6 );
 }
@@ -274,6 +303,7 @@ export function lawnUniformsWith(maps: LawnMaps): typeof lawnUniforms {
     uLawnGain: { value: new Vector3(...LAWN.gain) },
     uLawnTile: { value: LAWN.tileM },
     uLawnRelief: { value: maps.normal ? LAWN.relief : 0 },
+    uLawnSheen: { value: LAWN.sheen },
   };
 }
 
@@ -367,6 +397,7 @@ function activate(maps: LawnMaps | null): void {
   lawnUniforms.uLawnGain.value.set(...(maps ? LAWN.gain : ([1, 1, 1] as const)));
   lawnUniforms.uLawnTile.value = maps ? LAWN.tileM : LAWN.fallbackTileM;
   lawnUniforms.uLawnRelief.value = maps?.normal ? LAWN.relief : 0;
+  lawnUniforms.uLawnSheen.value = maps ? LAWN.sheen : 0;
   for (const [m, b] of bound) dress(m as LawnSlots, b);
 }
 

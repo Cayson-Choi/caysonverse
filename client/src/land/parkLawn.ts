@@ -67,12 +67,13 @@ export function parkLawnMaterial(maps: LawnMaps | null): ParkLawn {
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vGvWorld;")
       .replace("#include <project_vertex>", "#include <project_vertex>\nvGvWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;");
+    // the blades' relief and the slopes' side projections (by the terrain's smooth normal); not the village's swaths: the mower passes
     shader.fragmentShader =
-      "#define LAWN_NORMAL\n" +
+      "#define LAWN_NORMAL\n#define LAWN_SLOPES\n#define LAWN_NO_SHEEN\n" +
       shader.fragmentShader
         .replace("#include <common>", "#include <common>\nvarying vec3 vGvWorld;")
         .replace("void main() {", `${LAWN_ALL_PARS}\nvoid main() {`)
-        .replace("#include <map_fragment>", `#ifdef USE_MAP\n  lawnSample( vGvWorld, vec3( 0.0, 1.0, 0.0 ) );\n  diffuseColor.rgb *= lawnAlb;\n#endif${MOWER_PASSES}`)
+        .replace("#include <map_fragment>", `#ifdef USE_MAP\n  lawnSample( vGvWorld, normalize( inverseTransformDirection( vNormal, viewMatrix ) ) );\n  diffuseColor.rgb *= lawnAlb;\n#endif${MOWER_PASSES}`)
         // the blades' tilt (world) on the view-space normal
         .replace(
           "#include <normal_fragment_maps>",

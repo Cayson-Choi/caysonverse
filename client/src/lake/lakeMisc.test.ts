@@ -14,7 +14,8 @@ import { FISHING_CLIPS, RIGHT_ARM_BONES } from "@caysonverse/shared/village/fish
 import { LAKE_PRESENT, LAKE_URLS } from "./lakeAssets";
 import { isRightArmTrack, withoutRightArm } from "./fishAnims";
 import { FISHING_CHAIRS, chairSpotOfSeat, inLakeZone, nearestFreeChair, onRentalPad } from "./lakeNearby";
-import { patchVillage, trimGeometry } from "./lakeVillagePatch";
+import { patchVillage, sinkUnderLake, trimGeometry } from "./lakeVillagePatch";
+import { DEFAULT_SEAM } from "./lakeModelPrep";
 import { FISH_PHASE } from "./lakeProtocol";
 import { clipForPhase, rodBend } from "./fishingRig";
 import { createRod, ROD_FOLDED_M, ROD_OPEN_M } from "./lakeProps";
@@ -244,6 +245,53 @@ describe("the village patch (design 11.1) works on positions inside the lake zon
     forest.getMatrixAt(1, m);
     expect(m.elements[12]).toBe(120);
     expect(m.elements[0]).toBe(1);
+  });
+
+  // the lake lawn flat at y 0 up to z 49 (its ground's own edge), nothing past it
+  const lawnTop = (_x: number, z: number) => (z <= 49 ? 0 : null);
+  it("sinkUnderLake: a village lawn triangle that straddles the lake lawn's edge and rises over its ground sinks its inside corner", () => {
+    // the north edge's big triangle: two corners outside (z 50, 1 m up), one inside (z 43, 1 m up): its centre (z 47.7) is outside
+    const g = geo([120, 1, 50, 127, 1, 50, 127, 1, 43]);
+    const p = sinkUnderLake(g, 0, 0, 0, lawnTop)!;
+    expect(p).not.toBeNull();
+    expect(p).not.toBe(g.getAttribute("position")); // its own copy: the loader's geometry is never edited
+    expect(p.getY(0)).toBe(1);
+    expect(p.getY(1)).toBe(1);
+    expect(p.getY(2)).toBeLessThan(-1);
+    expect(p.getY(2)).toBeGreaterThanOrEqual(1 - 4); // never more than SINK_MAX
+    // now under the lake's ground wherever that ground is, away from the outer corners
+    for (const [u, w] of [[0.1, 0.8], [0.3, 0.6], [0.2, 0.7]] as const) {
+      const z = (1 - u - w) * 50 + u * 50 + w * 43;
+      const y = (1 - u - w) * 1 + u * 1 + w * p.getY(2);
+      if (z <= 49) expect(y, `z ${z}`).toBeLessThan(0);
+    }
+    // a triangle under the lake's ground, one outside the lake lawn, and one where the ground is not: untouched
+    expect(sinkUnderLake(geo([120, -1, 50, 127, -1, 50, 127, -1, 43]), 0, 0, 0, lawnTop)).toBeNull();
+    expect(sinkUnderLake(geo([120, 1, 60, 127, 1, 60, 127, 1, 53]), 0, 0, 0, lawnTop)).toBeNull();
+    expect(sinkUnderLake(geo([120, 1, 50, 127, 1, 50, 127, 1, 43]), 0, 0, 0, () => null)).toBeNull();
+    // the mesh's offset counts (a cell mesh at its own origin)
+    expect(sinkUnderLake(geo([0, 0, 0, 7, 0, 0, 7, 0, -7]), 120, 1, 50, lawnTop)?.getY(2)).toBeLessThan(-2);
+  });
+
+  it("patchVillage sinks the village lawn's straddling triangles with the seam's lawn height, and restore gives the original back", () => {
+    const root = new Group();
+    const lawnMat = new MeshBasicMaterial();
+    lawnMat.name = "LM_grass";
+    const cell = new Mesh(geo([120, 1, 50, 127, 1, 50, 127, 1, 43]), lawnMat);
+    cell.name = "village_lm_11_8";
+    root.add(cell);
+    const original = cell.geometry;
+    // without the lake lawn's height (the greybox's seam) nothing moves
+    expect(patchVillage(root, DEFAULT_SEAM).stats.meshes).toBe(0);
+    const patch = patchVillage(root, { ...DEFAULT_SEAM, lawnTop });
+    expect(patch.stats.meshes).toBe(1);
+    expect(patch.stats.trianglesRemoved).toBe(0);
+    expect(cell.geometry).not.toBe(original);
+    expect(cell.geometry.index!.count).toBe(3);
+    expect(cell.geometry.getAttribute("position").getY(2)).toBeLessThan(-1);
+    expect(original.getAttribute("position").getY(2)).toBe(1);
+    patch.restore();
+    expect(cell.geometry).toBe(original);
   });
 });
 

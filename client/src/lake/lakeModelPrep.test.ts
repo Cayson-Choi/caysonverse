@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BufferGeometry, Float32BufferAttribute, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Texture } from "three";
 import { LAKE_AREA, LAKE_DECKS, LAKE_LAMPS, LAKE_SHOP } from "@caysonverse/shared/village/lakeLayout";
 import { clapboardGeometry } from "./lakeOfficeJoinery";
-import { DEFAULT_SEAM, cellKey, prepareLakeStructures, seamOf, structureMaterial } from "./lakeModelPrep";
+import { DEFAULT_SEAM, cellKey, lawnTopOf, prepareLakeStructures, seamOf, smoothGroundNormals, structureMaterial } from "./lakeModelPrep";
 import { lakeShoreField } from "./lakeWater";
 
 const onDeck = (x: number, z: number) => LAKE_DECKS.some((d) => x >= d.box.minX && x <= d.box.maxX && z >= d.box.minZ && z <= d.box.maxZ);
@@ -103,5 +103,67 @@ describe("the water's shore distance field", () => {
     };
     expect(at(f.box.minX + 0.5, f.box.minZ + 0.5)).toBe(0);
     expect(at(150, -12)).toBeGreaterThan(at(114, -12));
+  });
+});
+
+describe("the lake lawn's smooth normals (its ground comes without any)", () => {
+  it("welds corners by position across uv seams, area-weighted, every face turned up; a mesh with normals keeps its own", () => {
+    // a ridge along z at x 0: two faces sloping down to each side, the ridge's corners duplicated (a light-map seam), the east face wound down
+    const g = new BufferGeometry();
+    g.setAttribute(
+      "position",
+      new Float32BufferAttribute(
+        [
+          -2, 0, 0, 0, 2, 0, 0, 2, 4, -2, 0, 4, // west face's own corners
+          0, 2, 0, 0, 2, 4, 2, 0, 4, 2, 0, 0, // east face's (the ridge again)
+        ],
+        3,
+      ),
+    );
+    g.setIndex([0, 2, 1, 0, 3, 2, 7, 5, 4, 7, 6, 5]); // the east face's two wound down
+    smoothGroundNormals(g);
+    const n = g.getAttribute("normal");
+    expect(n.count).toBe(8);
+    // the ridge: both sides' faces averaged to straight up, on both copies
+    for (const i of [1, 2, 4, 5]) {
+      expect(n.getX(i)).toBeCloseTo(0, 5);
+      expect(n.getY(i)).toBeCloseTo(1, 5);
+    }
+    // the feet: their own face's normal (45 degrees), turned up whatever the winding
+    const r = Math.SQRT1_2;
+    expect(n.getX(0)).toBeCloseTo(-r, 5);
+    expect(n.getY(0)).toBeCloseTo(r, 5);
+    expect(n.getX(6)).toBeCloseTo(r, 5);
+    expect(n.getY(6)).toBeCloseTo(r, 5);
+    // idempotent: a geometry with normals is left alone
+    const before = g.getAttribute("normal");
+    smoothGroundNormals(g);
+    expect(g.getAttribute("normal")).toBe(before);
+  });
+});
+
+describe("the lake lawn's height for the village patch (lawnTopOf)", () => {
+  it("reads its triangles in world space: interpolated inside, the highest of two layers, null off it; the seam carries it", () => {
+    // a ramp from y 0 (x 0) to y 2 (x 4), 4 x 4 m, its mesh moved to (100, 1, 40)
+    const g = new BufferGeometry();
+    g.setAttribute("position", new Float32BufferAttribute([0, 0, 0, 4, 2, 0, 4, 2, 4, 0, 0, 4], 3));
+    g.setIndex([0, 2, 1, 0, 3, 2]);
+    const ramp = new Mesh(g, new MeshBasicMaterial());
+    ramp.position.set(100, 1, 40);
+    const top = lawnTopOf([ramp])!;
+    expect(top(102, 42)).toBeCloseTo(2, 5);
+    expect(top(101, 41)).toBeCloseTo(1.5, 5);
+    expect(top(103.9, 43.9)).toBeCloseTo(2.95, 5);
+    expect(top(99, 42)).toBeNull();
+    expect(top(102, 45)).toBeNull();
+    // a second layer over the first: the higher one
+    const g2 = new BufferGeometry();
+    g2.setAttribute("position", new Float32BufferAttribute([0, 5, 0, 4, 5, 0, 0, 5, 4], 3));
+    const roof = new Mesh(g2, new MeshBasicMaterial());
+    roof.position.set(100, 0, 40);
+    expect(lawnTopOf([ramp, roof])!(101, 41)).toBeCloseTo(5, 5);
+    expect(lawnTopOf([])).toBeUndefined();
+    expect(seamOf(undefined, null, [ramp]).lawnTop!(102, 42)).toBeCloseTo(2, 5);
+    expect(seamOf(undefined, null).lawnTop).toBeUndefined();
   });
 });

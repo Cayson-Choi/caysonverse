@@ -52,6 +52,66 @@ export interface LakeSeam {
   holes: readonly SeamRect[];
   /** The ridge's footprint: a set of 4 m cells (`cellKey`) it covers; the village's far forest instances inside are hidden. */
   ridgeCells: ReadonlySet<number>;
+  /** The lake lawn's height (world y) at a point of its footprint, null off it (made at load from its ground: `lawnTopOf`). */
+  lawnTop?: LawnTop;
+}
+
+export type LawnTop = (x: number, z: number) => number | null;
+
+/** The lookup's buckets (m): a point tests only the triangles whose footprint box touches its bucket. */
+const LAWN_TOP_CELL = 2;
+
+/**
+ * The height of a ground (the lake lawn's meshes) at a world point: the highest of its triangles over the point, null where none
+ * is. Its triangles in world space, bucketed by their xz box (a few thousand triangles: a few milliseconds at load).
+ */
+export function lawnTopOf(meshes: readonly Mesh[]): LawnTop | undefined {
+  const tris: number[] = [];
+  const v = new Vector3();
+  for (const mesh of meshes) {
+    mesh.updateWorldMatrix(true, false);
+    const pos = mesh.geometry.getAttribute("position") as BufferAttribute | undefined;
+    if (!pos) continue;
+    const idx = mesh.geometry.index;
+    const n = idx ? idx.count : pos.count;
+    for (let k = 0; k + 2 < n; k += 3)
+      for (let j = 0; j < 3; j++) {
+        v.fromBufferAttribute(pos, idx ? idx.getX(k + j) : k + j).applyMatrix4(mesh.matrixWorld);
+        tris.push(v.x, v.y, v.z);
+      }
+  }
+  if (tris.length === 0) return undefined;
+  const t = Float32Array.from(tris);
+  const cells = new Map<number, number[]>();
+  const key = (cx: number, cz: number) => cx * 100003 + cz;
+  for (let i = 0; i < t.length; i += 9) {
+    const x0 = Math.floor(Math.min(t[i]!, t[i + 3]!, t[i + 6]!) / LAWN_TOP_CELL), x1 = Math.floor(Math.max(t[i]!, t[i + 3]!, t[i + 6]!) / LAWN_TOP_CELL);
+    const z0 = Math.floor(Math.min(t[i + 2]!, t[i + 5]!, t[i + 8]!) / LAWN_TOP_CELL), z1 = Math.floor(Math.max(t[i + 2]!, t[i + 5]!, t[i + 8]!) / LAWN_TOP_CELL);
+    for (let cx = x0; cx <= x1; cx++)
+      for (let cz = z0; cz <= z1; cz++) {
+        const list = cells.get(key(cx, cz));
+        if (list) list.push(i);
+        else cells.set(key(cx, cz), [i]);
+      }
+  }
+  return (x, z) => {
+    const list = cells.get(key(Math.floor(x / LAWN_TOP_CELL), Math.floor(z / LAWN_TOP_CELL)));
+    if (!list) return null;
+    let top: number | null = null;
+    for (const i of list) {
+      const ax = t[i]!, az = t[i + 2]!;
+      const e1x = t[i + 3]! - ax, e1z = t[i + 5]! - az, e2x = t[i + 6]! - ax, e2z = t[i + 8]! - az;
+      const den = e1x * e2z - e2x * e1z;
+      if (Math.abs(den) < 1e-9) continue;
+      const px = x - ax, pz = z - az;
+      const u = (px * e2z - e2x * pz) / den;
+      const w = (e1x * pz - px * e1z) / den;
+      if (u < -1e-5 || w < -1e-5 || u + w > 1 + 1e-5) continue;
+      const y = t[i + 1]! + u * (t[i + 4]! - t[i + 1]!) + w * (t[i + 7]! - t[i + 1]!);
+      if (top === null || y > top) top = y;
+    }
+    return top;
+  };
 }
 
 export const RIDGE_CELL = 4;
@@ -80,6 +140,54 @@ export interface LakeDressed {
 export const lakeNightMap: { value: Texture | null } = { value: null };
 export const lakeNightBlend = { value: 0 };
 const LAKE_LIGHT = { nightMap: lakeNightMap, nightBlend: lakeNightBlend, key: "lake", foreignBake: true };
+/** The lake's lawn: lit and projected by its ground's smooth normal (made at load: smoothGroundNormals), like the village's. */
+const LAKE_GRASS_LIGHT = { ...LAKE_LIGHT, geoNormal: true };
+
+/**
+ * Smooth normals for a ground mesh exported without any (lake.glb's lawn): each corner takes the area-weighted normals of every face
+ * that meets at its position (welded by position to the centimetre, across the light map's uv seams), every face turned up. The lawn's
+ * live sun, its blades' relief and its slope projections then read a smooth hill instead of flat triangles.
+ */
+export function smoothGroundNormals(g: BufferGeometry): void {
+  if (g.attributes.normal) return;
+  const pos = g.attributes.position!;
+  const idx = g.index;
+  const tris = Math.floor((idx ? idx.count : pos.count) / 3);
+  const keyOf = (i: number) => `${Math.round(pos.getX(i) * 100)},${Math.round(pos.getY(i) * 100)},${Math.round(pos.getZ(i) * 100)}`;
+  const keys: string[] = new Array(pos.count);
+  for (let i = 0; i < pos.count; i++) keys[i] = keyOf(i);
+  const sum = new Map<string, Vector3>();
+  const a = new Vector3();
+  const b = new Vector3();
+  const c = new Vector3();
+  for (let t = 0; t < tris; t++) {
+    const i0 = idx ? idx.getX(t * 3) : t * 3;
+    const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+    a.fromBufferAttribute(pos, i0);
+    b.fromBufferAttribute(pos, i1).sub(a);
+    c.fromBufferAttribute(pos, i2).sub(a);
+    const n = b.cross(c);
+    if (n.y < 0) n.negate();
+    for (const i of [i0, i1, i2]) {
+      const k = keys[i]!;
+      const acc = sum.get(k);
+      if (acc) acc.add(n);
+      else sum.set(k, n.clone());
+    }
+  }
+  const out = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const n = sum.get(keys[i]!);
+    if (n && n.lengthSq() > 0) {
+      n.normalize();
+      out[i * 3] = n.x;
+      out[i * 3 + 1] = n.y;
+      out[i * 3 + 2] = n.z;
+    } else out[i * 3 + 1] = 1;
+  }
+  g.setAttribute("normal", new BufferAttribute(out, 3));
+}
 /** The facilities' own night light map (UV1 of lake_structures.glb) and its light recipe (same weight as the terrain's). */
 export const structuresNightMap: { value: Texture | null } = { value: null };
 const STRUCT_LIGHT = { nightMap: structuresNightMap, nightBlend: lakeNightBlend, key: "lake-structures", foreignBake: true };
@@ -129,6 +237,7 @@ export function prepareLakeTerrain(root: Object3D, day: Texture, night: Texture 
   const hazed: MeshBasicMaterial[] = [];
   const graded: LakeDressed["graded"] = [];
   let ridge: Mesh | null = null;
+  const lawn: Mesh[] = [];
   root.traverse((o) => {
     if (/^inst__lakehi_/.test(o.name) && tier !== "high") o.visible = false;
     const mesh = o as Mesh;
@@ -140,10 +249,15 @@ export function prepareLakeTerrain(root: Object3D, day: Texture, night: Texture 
     if (mesh.name === "lake_ridge") ridge = mesh;
     // the trail and the office's yard: a worn, ragged edge instead of a hard-cut sticker (lakeTrailEdge.ts)
     dressTrailMesh(mesh);
+    // the lawn's ground: smooth normals before its material is lifted to read them (every mesh of LM_grass gets them here)
+    if (materialsOf(mesh).some((m) => m.name === "LM_grass")) {
+      smoothGroundNormals(mesh.geometry);
+      lawn.push(mesh);
+    }
     for (const m of materialsOf(mesh)) {
       if (m.name.startsWith("LM_")) {
         lightmapMaterial(m, day);
-        liftMaterial(m, LAKE_LIGHT);
+        liftMaterial(m, m.name === "LM_grass" ? LAKE_GRASS_LIGHT : LAKE_LIGHT);
         if (m.name === "LM_grass") {
           // the village lawn's triangles that straddle the lake zone's edge lie under / over the lake lawn at the same height (y 0): they showed
           // through as a straight seam and a wedge (the village's darker light). The lake lawn is drawn over them.
@@ -217,11 +331,11 @@ export function prepareLakeTerrain(root: Object3D, day: Texture, night: Texture 
       }
     }
   });
-  return { water, hazed, graded, seam: seamOf(extras, ridge) };
+  return { water, hazed, graded, seam: seamOf(extras, ridge, lawn) };
 }
 
-/** The seam rectangles of lake.glb's extras and the ridge's footprint. */
-export function seamOf(extras: unknown, ridge: Mesh | null): LakeSeam {
+/** The seam rectangles of lake.glb's extras, the ridge's footprint and the lake lawn's height (from its ground's meshes). */
+export function seamOf(extras: unknown, ridge: Mesh | null, lawn: readonly Mesh[] = []): LakeSeam {
   const lake = (extras as { lake?: { seam?: Record<string, SeamRect> } } | undefined)?.lake;
   const rects = Object.values(lake?.seam ?? {}).filter((r): r is SeamRect => !!r && [r.minX, r.maxX, r.minZ, r.maxZ].every((v) => typeof v === "number"));
   const cells = new Set<number>();
@@ -234,7 +348,8 @@ export function seamOf(extras: unknown, ridge: Mesh | null): LakeSeam {
       cells.add(cellKey(v.x, v.z));
     }
   }
-  return { holes: rects.length > 0 ? rects : DEFAULT_SEAM.holes, ridgeCells: cells };
+  const lawnTop = lawn.length > 0 ? lawnTopOf(lawn) : undefined;
+  return { holes: rects.length > 0 ? rects : DEFAULT_SEAM.holes, ridgeCells: cells, ...(lawnTop ? { lawnTop } : {}) };
 }
 
 /** The light-mapped copy of one of B's lit materials (one per source material, whatever clone asks). */

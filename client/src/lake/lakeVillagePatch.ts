@@ -12,7 +12,7 @@
 
 import { BufferAttribute, BufferGeometry, Matrix4, Uint16BufferAttribute, Uint32BufferAttribute, type InstancedMesh, type Mesh, type Object3D } from "three";
 import { LAKE_AREA } from "@caysonverse/shared/village/lakeLayout";
-import { DEFAULT_SEAM, cellKey, type LakeSeam, type SeamRect } from "./lakeModelPrep";
+import { DEFAULT_SEAM, cellKey, type LakeSeam, type LawnTop, type SeamRect } from "./lakeModelPrep";
 
 /** The zone R: the lake area (the greybox's cut; lake.glb brings its own seam rectangles, `extras.lake.seam`). */
 export const LAKE_CUT = LAKE_AREA;
@@ -102,6 +102,78 @@ const LAKE_LAWN: SeamRect = { minX: 95.5, maxX: 190, minZ: -70, maxZ: 46.5 };
 const m4 = new Matrix4();
 const ZERO = new Matrix4().makeScale(0, 0, 0);
 
+/** Where a straddling triangle is tested against the lake's ground (barycentric weights of its corners b and c). */
+const SINK_SAMPLES: ReadonlyArray<readonly [number, number]> = (() => {
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i <= 8; i++) for (let j = 0; i + j <= 8; j++) out.push([i / 8, j / 8]);
+  return out;
+})();
+/** The most a corner sinks (m), and the clearance it sinks to under the lake's ground. */
+const SINK_MAX = 4;
+const SINK_CLEAR = 0.06;
+
+/**
+ * The village lawn's triangles that still straddle the lake lawn's edge (their centre outside: big 7 m triangles on its north edge)
+ * rose up to 1.3 m over the lake's ground: dark wedges cut across its hills. Their corners inside the lake lawn sink (each by what
+ * its triangles need, at most SINK_MAX) until the triangle is under the lake's ground wherever that ground is; the outer corners
+ * stay, so the village's slope meets the lake's near the lake ground's own edge. New positions for the vertices that move, or null.
+ */
+export function sinkUnderLake(geo: BufferGeometry, tx: number, ty: number, tz: number, top: LawnTop): BufferAttribute | null {
+  const pos = geo.getAttribute("position") as BufferAttribute | undefined;
+  if (!pos) return null;
+  const index = geo.index;
+  const triCount = Math.floor((index ? index.count : pos.count) / 3);
+  const corner = (t: number, k: number): number => (index ? index.getX(t * 3 + k) : t * 3 + k);
+  const sink = new Map<number, number>();
+  const cx = [0, 0, 0], cy = [0, 0, 0], cz = [0, 0, 0];
+  const ins = [false, false, false];
+  for (let t = 0; t < triCount; t++) {
+    let any = false;
+    for (let k = 0; k < 3; k++) {
+      const i = corner(t, k);
+      cx[k] = pos.getX(i) + tx;
+      cy[k] = pos.getY(i) + ty;
+      cz[k] = pos.getZ(i) + tz;
+      ins[k] = inRect(LAKE_LAWN, cx[k]!, cz[k]!);
+      any ||= ins[k]!;
+    }
+    if (!any) continue;
+    // the sink this triangle needs: at each point over the lake's ground, its rise over that ground shared by the inside corners' weight
+    let need = 0;
+    for (const [u, w] of SINK_SAMPLES) {
+      const wts = [1 - u - w, u, w];
+      let wIn = 0;
+      for (let k = 0; k < 3; k++) if (ins[k]) wIn += wts[k]!;
+      // next to the outer corners the triangle stays (the slope comes up to meet the village)
+      if (wIn < 0.2) continue;
+      const x = wts[0]! * cx[0]! + wts[1]! * cx[1]! + wts[2]! * cx[2]!;
+      const z = wts[0]! * cz[0]! + wts[1]! * cz[1]! + wts[2]! * cz[2]!;
+      const h = top(x, z);
+      if (h === null) continue;
+      const rise = wts[0]! * cy[0]! + wts[1]! * cy[1]! + wts[2]! * cy[2]! - h + SINK_CLEAR;
+      if (rise > 0) need = Math.max(need, rise / wIn);
+    }
+    if (need <= 0) continue;
+    need = Math.min(need, SINK_MAX);
+    for (let k = 0; k < 3; k++) if (ins[k]) sink.set(corner(t, k), Math.max(sink.get(corner(t, k)) ?? 0, need));
+  }
+  if (sink.size === 0) return null;
+  const out = pos.clone();
+  for (const [i, d] of sink) out.setY(i, pos.getY(i) - d);
+  return out;
+}
+
+/** A copy of `geo` sharing its attributes and index (the patch's own geometry, freed by `restore`). */
+function shareCopy(geo: BufferGeometry): BufferGeometry {
+  const out = new BufferGeometry();
+  for (const name of Object.keys(geo.attributes)) out.setAttribute(name, geo.getAttribute(name));
+  out.setIndex(geo.index);
+  for (const g of geo.groups) out.addGroup(g.start, g.count, g.materialIndex);
+  out.boundingSphere = geo.boundingSphere?.clone() ?? null;
+  out.boundingBox = geo.boundingBox?.clone() ?? null;
+  return out;
+}
+
 /** Patch a clone of the village model. Safe to call again on the same clone (the second call finds nothing to take out). */
 export function patchVillage(root: Object3D, seam: LakeSeam = DEFAULT_SEAM): VillagePatch {
   holes = seam.holes;
@@ -137,14 +209,19 @@ export function patchVillage(root: Object3D, seam: LakeSeam = DEFAULT_SEAM): Vil
     }
     const geo = mesh.geometry;
     const lawn = VILLAGE_LAWN.test(mesh.name) && !Array.isArray(mesh.material) && mesh.material.name === "LM_grass" ? LAKE_LAWN : undefined;
-    const t = trimGeometry(geo, mesh.matrixWorld.elements[12], mesh.matrixWorld.elements[14], WATER.test(mesh.name) ? "centre" : "wholly", lawn);
-    if (!t) return;
-    mesh.geometry = t.geometry;
+    const e = mesh.matrixWorld.elements;
+    const t = trimGeometry(geo, e[12], e[14], WATER.test(mesh.name) ? "centre" : "wholly", lawn);
+    // what still straddles the lake lawn's edge sinks under the lake's ground where it rose over it
+    const sunk = lawn && seam.lawnTop ? sinkUnderLake(t?.geometry ?? geo, e[12], e[13], e[14], seam.lawnTop) : null;
+    if (!t && !sunk) return;
+    const next = t?.geometry ?? shareCopy(geo);
+    if (sunk) next.setAttribute("position", sunk);
+    mesh.geometry = next;
     stats.meshes++;
-    stats.trianglesRemoved += t.removed;
+    stats.trianglesRemoved += t?.removed ?? 0;
     undo.push(() => {
       mesh.geometry = geo;
-      t.geometry.dispose();
+      next.dispose();
     });
   });
   return {

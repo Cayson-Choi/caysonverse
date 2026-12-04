@@ -172,9 +172,11 @@ export const lawnMapFragment = (rock = false, lake = false): string => /* glsl *
   ${
     lake
       ? `{
+    // exactly 1 with no relief (the light tier, or flat blades): the floor (0.05) only where the share is already 0 (a 0.2 floor under
+    // the flat n.l alone darkened every face that took the sun at under 0.2: dark triangles on the lake's hills)
     float lawnFlat = dot( ssDayN, uSsSunDir );
-    float lawnRatio = max( dot( lawnN, uSsSunDir ), 0.0 ) / max( lawnFlat, 0.2 );
-    float lawnShare = ${LAKE_SUN_SHARE.toFixed(2)} * ssDayLit * step( 0.02, lawnFlat ) * ( 1.0 - uVillageNight );
+    float lawnRatio = max( dot( lawnN, uSsSunDir ), 0.0 ) / max( lawnFlat, 0.05 );
+    float lawnShare = ${LAKE_SUN_SHARE.toFixed(2)} * ssDayLit * smoothstep( 0.05, 0.25, lawnFlat ) * ( 1.0 - uVillageNight );
     diffuseColor.rgb *= clamp( mix( 1.0, lawnRatio, lawnShare ), 0.55, 1.5 );
   }`
       : `if ( ssDayNl > 1e-4 ) ssDayNl = max( pow( max( dot( lawnN, uSsSunDir ), 0.0 ), ${NL_POWER.toFixed(2)} ), 1.1e-4 );`

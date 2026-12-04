@@ -413,7 +413,7 @@ const lightmapTexelTo = (grass: boolean, lake = false) => /* glsl */ `vec4 light
 	}
 	if ( uVillageNight > 0.001 ) {
 		vec3 villageNightLight = texture2D( uVillageNightMap, vLightMapUv ).rgb;
-		${grass ? "float lawnNight = lawnNightRelief( uVillageNightMap, vLightMapUv, villageNightLight, ssDayN, lawnN );" : ""}
+		${grass ? "float lawnNight = lawnNightRelief( uVillageNightMap, vLightMapUv, villageNightLight, ssDayN, lawnN, uSsSunDir );" : ""}
 		villageNightLight *= ${moonlitCast("villageNightLight")} * ssNightShade();
 		${grass ? "villageNightLight *= lawnNight;" : ""}
 #ifdef SS_FOREIGN_BAKE
@@ -449,7 +449,7 @@ function patchSunShadows(shader: { uniforms: Record<string, { value: unknown }>;
  */
 export function liftMaterial(
   material: Material,
-  own?: { nightMap?: { value: Texture | null }; nightBlend?: { value: number }; key: string; foreignBake?: boolean },
+  own?: { nightMap?: { value: Texture | null }; nightBlend?: { value: number }; key: string; foreignBake?: boolean; geoNormal?: boolean },
 ): void {
   if (lifted.has(material)) return;
   lifted.add(material);
@@ -480,9 +480,10 @@ export function liftMaterial(
     shader.uniforms.uVillageNightMap = own?.nightMap ?? nightMapUniform;
     shader.uniforms.uVillageMoonTint = moonTintUniform;
     if (foliage) shader.uniforms.uVillageNearFade = nearFadeUniform;
-    // the village's lawns light (and pick their slope projections) by the terrain's smooth normal, not a facet's: no triangle shows on
-    // the hills. The lake's ground has no normals (a missing attribute reads whatever the context last left there): it keeps the facet's.
-    const geoNormal = vary && !own;
+    // the lawns light (and pick their slope projections) by the terrain's smooth normal, not a facet's: no triangle shows on the hills.
+    // Another model's ground only when it says its meshes carry normals (the lake's are made at load: lakeModelPrep smoothGroundNormals;
+    // a missing attribute reads whatever the context last left there).
+    const geoNormal = vary && (!own || !!own.geoNormal);
     patchSunShadows(shader, geoNormal);
     // another model's own bake (release 2: the lake, the waterfall): its baked sun stays, the live shadows only shade it
     shader.fragmentShader = (own?.foreignBake ? "#define SS_FOREIGN_BAKE\n" : "") + (geoNormal ? "#define SS_GEO_NORMAL\n" : "") + (vary ? LAWN_DEFINES : "") + shader.fragmentShader

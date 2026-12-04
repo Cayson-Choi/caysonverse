@@ -39,8 +39,9 @@ describe("케이슨랜드's lawn: the village's lawn under the park's own sun", 
     expect(s.uniforms.uLawnNormal!.value).toBe(mm.normal);
     expect(s.uniforms.uLawnNormal).not.toBe(lawnUniforms.uLawnNormal);
     expect(s.uniforms.uLawnTile!.value).toBe(LAWN.tileM);
-    expect(s.fragmentShader.startsWith("#define LAWN_NORMAL\n")).toBe(true);
-    expect(count(s.fragmentShader, "lawnSample( vGvWorld, vec3( 0.0, 1.0, 0.0 ) );")).toBe(1);
+    expect(s.fragmentShader.startsWith("#define LAWN_NORMAL\n#define LAWN_SLOPES\n#define LAWN_NO_SHEEN\n")).toBe(true);
+    // the slopes' projections by the terrain's smooth (interpolated) normal
+    expect(count(s.fragmentShader, "lawnSample( vGvWorld, normalize( inverseTransformDirection( vNormal, viewMatrix ) ) );")).toBe(1);
     expect(count(s.fragmentShader, "inverseTransformDirection( normal, viewMatrix ) + lawnTilt * uLawnRelief")).toBe(1);
     expect(s.fragmentShader.indexOf("lawnTilt * uLawnRelief")).toBeGreaterThan(s.fragmentShader.indexOf("#include <normal_fragment_maps>"));
     expect(s.fragmentShader).toContain("float swath = smoothstep( - 0.64, 0.64, cos( course * 0.49 ) ) * 2.0 - 1.0;");

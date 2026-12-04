@@ -45,7 +45,10 @@ describe("groundDetail: close-up ground sharpness", () => {
     const lake = lawnMapFragment(false, true);
     expect(lake).not.toContain("gEarth");
     expect(lake).toContain("lakeVcW");
-    expect(lake).toContain(`float lawnShare = ${LAKE_SUN_SHARE.toFixed(2)} * ssDayLit`);
+    expect(lake).toContain(`float lawnShare = ${LAKE_SUN_SHARE.toFixed(2)} * ssDayLit * smoothstep( 0.05, 0.25, lawnFlat )`);
+    // the blades' sun over the flat ground's; the floor (0.05) only where the share is already 0, so no relief gives exactly 1 (the lake
+    // hills' dark triangles: a 0.2 floor under the flat n.l darkened every face that faced the sun at under 0.2)
+    expect(lake).toContain("float lawnRatio = max( dot( lawnN, uSsSunDir ), 0.0 ) / max( lawnFlat, 0.05 );");
     expect(lake).not.toContain("ssDayNl = max(");
     // no grain or smooth tap on the lawn (the scan is never magnified at its real size)
     expect(village).not.toContain("magnified");

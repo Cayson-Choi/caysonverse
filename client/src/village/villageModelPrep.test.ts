@@ -1019,7 +1019,7 @@ describe("the shader patches against three's own MeshBasicMaterial shader (T7 re
     expect(fs.indexOf("lawnSample( vSsWorld, ssDayN );")).toBeGreaterThan(fs.indexOf("ssDayN = ssNormal();"));
     expect(fs.indexOf("ssDayNl = max( pow( max( dot( lawnN, uSsSunDir )")).toBeLessThan(fs.indexOf("lightMapTexel.rgb = ssDay("));
     // the night: the lamps' direction from the night map's slope (read only while the night counts)
-    expect(count(fs, "float lawnNight = lawnNightRelief( uVillageNightMap, vLightMapUv, villageNightLight, ssDayN, lawnN );")).toBe(1);
+    expect(count(fs, "float lawnNight = lawnNightRelief( uVillageNightMap, vLightMapUv, villageNightLight, ssDayN, lawnN, uSsSunDir );")).toBe(1);
     expect(fs.indexOf("lawnNightRelief( uVillageNightMap")).toBeGreaterThan(fs.indexOf("if ( uVillageNight > 0.001 )"));
     expect(shader.uniforms.uLawnNormal).toBe(lawnUniforms.uLawnNormal);
     expect(shader.uniforms.uLawnGain).toBe(lawnUniforms.uLawnGain);
@@ -1040,6 +1040,14 @@ describe("the shader patches against three's own MeshBasicMaterial shader (T7 re
     expect(ls.fragmentShader).toContain("float lawnShare = ");
     expect(ls.fragmentShader).not.toContain("ssDayNl = max( pow( max( dot( lawnN");
     expect(lake.customProgramCacheKey()).toBe("village-light-ground-grass-lake");
+    // with its ground's smooth normals made at load (lakeModelPrep smoothGroundNormals) it says so: both shaders read them
+    const lake2 = mat("LM_grass", { map: new Texture() });
+    liftMaterial(lake2, { key: "lake", nightMap: { value: null }, nightBlend: { value: 0 }, foreignBake: true, geoNormal: true });
+    const ls2 = { uniforms: {} as Record<string, unknown>, fragmentShader: BASIC, vertexShader: ShaderLib.basic.vertexShader };
+    lake2.onBeforeCompile(ls2 as never, null as never);
+    expect(count(ls2.vertexShader, "#define SS_GEO_NORMAL")).toBe(1);
+    expect(count(ls2.fragmentShader, "#define SS_GEO_NORMAL")).toBe(1);
+    expect(count(ls2.fragmentShader, "#define SS_FOREIGN_BAKE")).toBe(1);
   });
 
   it("the windows' and lamps' glow lands after the texture is read", () => {
