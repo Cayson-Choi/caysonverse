@@ -24,6 +24,7 @@ import { litUniform, type VillageTier } from "./villageModelPrep";
 import { SURFACES, facesKey, findSplits, geometryWithout, memorialTrimBoxes, mergeTaken, selectFaces, takeFaces, trimGeometry, type FaceSplit, type SurfaceSpec } from "./exteriorFaces";
 import { terraceParasol } from "./cafe/terraceParasol";
 import { terraceTableTop } from "./cafe/terraceTableTop";
+import { parasolMaterial, parasolTexture } from "./cafe/parasolCloth";
 
 /** White veined marble (canvas, 512, tiling): a warm white body with soft cloud and a few long grey veins, no joints. */
 export function marbleTexture(): CanvasTexture {
@@ -79,39 +80,6 @@ export function marbleTexture(): CanvasTexture {
   t.colorSpace = SRGBColorSpace;
   t.wrapS = t.wrapT = RepeatWrapping;
   t.anisotropy = 8;
-  return t;
-}
-
-/** Coral and cream gores with a stitched hem. The hardware samples the charcoal swatch at the wrapping edge. */
-export function parasolTexture(): CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = 128;
-  c.height = 64;
-  const ctx = c.getContext("2d")!;
-  ctx.fillStyle = "#bf5c4b";
-  ctx.fillRect(0, 0, 64, 64);
-  ctx.fillStyle = "#ebe0cd";
-  ctx.fillRect(64, 0, 64, 64);
-  // the weave: faint threads both ways
-  ctx.globalAlpha = 0.1;
-  for (let i = 0; i < 128; i += 2) {
-    ctx.fillStyle = i % 4 === 0 ? "#000" : "#fff";
-    ctx.fillRect(i, 0, 1, 64);
-  }
-  for (let j = 0; j < 64; j += 2) {
-    ctx.fillStyle = j % 4 === 0 ? "#000" : "#fff";
-    ctx.fillRect(0, j, 128, 1);
-  }
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = "rgba(90,60,45,0.26)";
-  ctx.fillRect(0, 54, 128, 1);
-  ctx.fillStyle = "#5c5851";
-  ctx.fillRect(0, 0, 128, 2);
-  ctx.fillRect(0, 59, 128, 5);
-  const t = new CanvasTexture(c);
-  t.colorSpace = SRGBColorSpace;
-  t.wrapS = t.wrapT = RepeatWrapping;
-  t.anisotropy = 4;
   return t;
 }
 
@@ -255,9 +223,7 @@ export async function applyDress(root: Object3D, splits: FaceSplit[], sets: Read
       const set = sets.get(spec.pbr);
       if (set) m = litSurface(twoSided ? { ...spec, doubleSided: true } : spec, set);
     } else if (key === "parasol" && parasolMap) {
-      const c = new MeshStandardMaterial({ map: parasolMap, color: new Color().setRGB(spec.tint[0], spec.tint[1], spec.tint[2]), roughness: spec.roughness, metalness: 0, side: DoubleSide });
-      patchHouseLight(c, "dress-parasol");
-      m = c;
+      m = parasolMaterial(parasolMap, spec);
     }
     if (m) materials.set(id, m);
     return m;

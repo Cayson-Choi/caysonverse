@@ -1,11 +1,12 @@
 import { useTextureSoft } from "../useTextureSoft";
 import { Suspense, useEffect, useLayoutEffect, useMemo } from "react";
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import {
   Frustum,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
+  Mesh,
   PlaneGeometry,
   Quaternion,
   SRGBColorSpace,
@@ -22,6 +23,9 @@ import { BANNER_POLES, BANNER_POLE_LIGHT_Y, LAMP_MODEL_LIGHT_Y, LAMP_POSTS, bann
 import { bannerFabricGeometry, bannerHardwareGeometry, lampPostGeometry, lanternGlassGeometry } from "./streetGeometry";
 import { fabricMaterial, glassMaterial, metalMaterial, metalTextures, poolMaterial, poolTexture, setGlassLit, streetTime, weaveTexture } from "./streetMaterials";
 import { trimOldStreetFurniture, type StreetTrimStats } from "./streetTrim";
+import { holdStreetSets } from "./streetSurfaces";
+import { AWNING_LOOK, awningGeometry, trimOldAwnings } from "./awnings";
+import { canvasClothMaterial } from "./canvasCloth";
 
 /** The banners' print atlas (tools/banners): 1536 px on the rich tier, 1024 px on the light one. */
 export const STREET_BANNERS_URL = versionedUrl("/models/village/street_banners.webp");
@@ -58,15 +62,40 @@ const at = (x: number, z: number, yaw: number, y = 0): Matrix4 =>
 /**
  * 케이슨 마을's lamp posts and street banners (streetLayout.ts): takes the baked ones out of the village clone and draws
  * the new ones in their places — the posts (25: 15 plaza and ring, 2 lane, 8 banner poles) and their lantern glass, the
- * banner arms, the 16 banners and the banner poles' night pools: five draw calls in all.
+ * banner arms, the 16 banners and the banner poles' night pools; and the kiosk's and café's awnings (awnings.ts): six draw calls in all.
  */
 export function StreetFurniture({ root, tier }: { root: Object3D; tier: VillageTier }) {
+  // the street's powder coat and canvas scans (streetSurfaces.ts: the shelter, the signals, the parasols and awnings), while the village is up.
+  // A layout effect, so the reveal hold is taken before VillageModel's layout effect can mark the village dressed (kept vegetation path).
+  const gl = useThree((st) => st.gl);
+  useLayoutEffect(() => holdStreetSets(gl), [gl]);
   const trim = useMemo(() => ({ stats: { meshes: 0, trianglesRemoved: 0 } as StreetTrimStats }), []);
   useLayoutEffect(() => {
     const t = trimOldStreetFurniture(root);
-    trim.stats = t.stats;
-    return () => t.restore();
+    // the baked awnings (the kiosk's and the café's): their canvas and frame are drawn new (awnings.ts)
+    const a = trimOldAwnings(root);
+    trim.stats = { ...t.stats, awningTriangles: a.removed };
+    return () => {
+      a.restore();
+      t.restore();
+    };
   }, [root, trim]);
+
+  const awnings = useMemo(() => {
+    const mesh = new Mesh(awningGeometry());
+    mesh.name = "street_awnings";
+    mesh.raycast = noRaycast; // decoration (the baked awnings were part of the village's look, never a target)
+    mesh.matrixAutoUpdate = false;
+    return mesh;
+  }, []);
+  // The cloth's material is made, bound to the canvas scan and disposed in one effect: its dispose unbinds it (streetSurfaces.ts), so
+  // one kept from a memo stayed on the 1x1 stand-ins for good after React's dev double effect disposed it (code review 12-05 #2).
+  useLayoutEffect(() => {
+    const material = canvasClothMaterial({ key: "street-awning", roughness: 0.9, tint: [0.9, 0.9, 0.9], glow: AWNING_LOOK.glow });
+    awnings.material = material;
+    return () => material.dispose();
+  }, [awnings]);
+  useEffect(() => () => awnings.geometry.dispose(), [awnings]);
 
   const posts = useMemo(() => {
     const tex = metalTextures();
@@ -122,7 +151,7 @@ export function StreetFurniture({ root, tier }: { root: Object3D; tier: VillageT
     if (!import.meta.env.DEV) return;
     window.__cvStreet = () => ({
       trim: trim.stats,
-      drawCalls: 5,
+      drawCalls: 6,
       postsDrawn: posts.culler.drawn,
       instances: { posts: LAMP_POSTS.length + BANNER_POLES.length, arms: BANNER_POLES.length, banners: BANNER_POLES.length * 2, pools: BANNER_POLES.length },
     });
@@ -149,6 +178,7 @@ export function StreetFurniture({ root, tier }: { root: Object3D; tier: VillageT
       {posts.meshes.map((m) => (
         <primitive key={m.name} object={m} dispose={null} />
       ))}
+      <primitive object={awnings} dispose={null} />
       {/* the banners wait for their print; the posts never do */}
       <Suspense fallback={null}>
         <Banners url={tier === "high" ? STREET_BANNERS_URL : STREET_BANNERS_1K_URL} maxAnisotropy={tier === "high" ? 8 : 4} />

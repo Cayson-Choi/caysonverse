@@ -3,9 +3,9 @@
 // lanterns near it (a cheap point-light term, `uVillageLit` turns it on with the windows and lamps), so a banner hanging
 // under its pole's lantern is lit from above at night and the posts catch their own lantern's glow.
 //
-// The textures that make them real up close are small, made here (no files): the powder coat's orange peel, chips and
-// grime (bump + roughness + a colour wash), and the banner polyester's plain weave (a tiling bump, 1 mm threads). Only the
-// banners' print is a file (street_banners.webp).
+// The textures that make them real up close are small, made here (no files): the powder coat's orange peel (bump + its satin
+// roughness; brand-new: no chips, no grime, texture roadmap row 8), and the banner polyester's plain weave (a tiling bump, 1 mm
+// threads). Only the banners' print is a file (street_banners.webp).
 
 import {
   AdditiveBlending,
@@ -78,37 +78,29 @@ function dataTexture(data: Uint8Array, n: number, srgb: boolean): DataTexture {
 }
 
 /**
- * The powder coat, 128 px a 0.5 m repeat: R = height (fine orange peel, a few chips and dents), G = roughness (satin 0.5,
- * rougher where weathered), and a colour texture (a soft wash, chips showing the grey primer).
+ * The powder coat, 128 px a 0.5 m repeat: R = height (fine orange peel), G = roughness (an even satin, about 0.5), and a colour
+ * texture (the coat's colour, a hair uneven). Brand-new (owner 11-17, the fairytale village): the chips showing the grey primer and
+ * the weathered blotches it had are gone (texture roadmap row 8).
  */
 export function metalTextures(): { detail: DataTexture; color: DataTexture } {
   const n = 128;
   const peel = tileNoise(n, 32, 11);
   const blot = tileNoise(n, 4, 12);
   const fine = tileNoise(n, 64, 13);
-  const r = rng(14);
-  const chips: Array<[number, number, number]> = Array.from({ length: 7 }, () => [r() * n, r() * n, 0.8 + r() * 1.8]);
   const detail = new Uint8Array(n * n * 4);
   const color = new Uint8Array(n * n * 4);
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const i = y * n + x;
-      let chip = 0;
-      for (const [cx, cy, cr] of chips) {
-        const dx = Math.min(Math.abs(x - cx), n - Math.abs(x - cx));
-        const dy = Math.min(Math.abs(y - cy), n - Math.abs(y - cy));
-        const d = Math.hypot(dx, dy) / cr;
-        if (d < 1) chip = Math.max(chip, 1 - d);
-      }
-      const h = 0.5 + 0.22 * (peel[i]! - 0.5) + 0.1 * (fine[i]! - 0.5) - 0.35 * chip;
-      const rough = 0.46 + 0.22 * blot[i]! + 0.25 * chip;
+      const h = 0.5 + 0.22 * (peel[i]! - 0.5) + 0.1 * (fine[i]! - 0.5);
+      const rough = 0.5 + 0.06 * (blot[i]! - 0.5);
       detail[i * 4] = Math.round(Math.min(1, Math.max(0, h)) * 255);
       detail[i * 4 + 1] = Math.round(Math.min(1, rough) * 255);
       detail[i * 4 + 2] = 0;
       detail[i * 4 + 3] = 255;
-      // the colour multiplies the paint's colour: a soft weathered wash, chips toward the lighter primer
-      const wash = 0.9 + 0.1 * blot[i]! + 0.04 * (fine[i]! - 0.5);
-      const c = Math.min(255, Math.round(255 * (wash * (1 - chip) + 1.6 * chip)));
+      // the colour multiplies the paint's colour: even, a hair uneven as a sprayed coat is
+      const wash = 0.97 + 0.03 * blot[i]! + 0.015 * (fine[i]! - 0.5);
+      const c = Math.min(255, Math.round(255 * wash));
       color[i * 4] = c;
       color[i * 4 + 1] = c;
       color[i * 4 + 2] = Math.min(255, Math.round(c * 0.98));
@@ -249,14 +241,10 @@ if ( uVillageLit > 0.001 ) {
   reflectedLight.directDiffuse += uVillageLit * uStreetLampColor * stSum * diffuseColor.rgb;
 }`;
 
-/** The metal's grime: darker and duller in the splash zone at its foot. */
-const GRIME = /* glsl */ `#include <map_fragment>
-diffuseColor.rgb *= mix( 0.72, 1.0, smoothstep( 0.0, 0.45, vStreetLocalY ) );`;
-
 function inject(
   m: MeshStandardMaterial,
   key: string,
-  opts: { fabric?: boolean; grime?: boolean; strength: number; extra?: Record<string, { value: unknown }> },
+  opts: { fabric?: boolean; strength: number; extra?: Record<string, { value: unknown }> },
 ): void {
   const color = new Vector3(LANTERN_LIGHT[0], LANTERN_LIGHT[1], LANTERN_LIGHT[2]).multiplyScalar(opts.strength);
   m.onBeforeCompile = (shader) => {
@@ -273,7 +261,6 @@ function inject(
     shader.fragmentShader = shader.fragmentShader
       .replace("void main() {", (opts.fabric ? "#define STREET_FABRIC\n" : "") + FRAG_PARS)
       .replace("#include <lights_fragment_end>", LAMP_LIGHT);
-    if (opts.grime) shader.fragmentShader = shader.fragmentShader.replace("#include <map_fragment>", GRIME);
   };
   m.customProgramCacheKey = () => key;
 }
@@ -288,9 +275,9 @@ export function metalMaterial(tex: { detail: Texture; color: Texture }): MeshSta
     roughnessMap: tex.detail,
     bumpMap: tex.detail,
     bumpScale: 0.6,
-    metalness: 0.15,
+    metalness: 0,
   });
-  inject(m, "street-metal", { grime: true, strength: LANTERN_STRENGTH.metal });
+  inject(m, "street-metal", { strength: LANTERN_STRENGTH.metal });
   return m;
 }
 

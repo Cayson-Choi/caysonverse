@@ -17,6 +17,8 @@ const OLD_LAMP_RADIUS = 0.3;
 export interface StreetTrimStats {
   meshes: number;
   trianglesRemoved: number;
+  /** The baked awnings' triangles taken out (awnings.ts; 16: four awnings of a slope and a valance). */
+  awningTriangles?: number;
 }
 
 /** A footprint: does the point belong to one old post? (world x, y, z) */
