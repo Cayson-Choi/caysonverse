@@ -80,6 +80,12 @@ export interface SurfaceSpec {
    * (and the lamps') reach there.
    */
   sun?: number;
+  /**
+   * Rebuilt timber at night (ExteriorDress `patchNightWood`, lead review 12-04): the live moon's and sky's light takes the baked village's
+   * warm-neutral cast instead of three's blue-violet, the albedo keeps more of its own colour, and the moon's sheen is cut. A honey
+   * albedo under the blue sky light read violet beside the baked dark-brown wood, stone and lawns. By day nothing changes.
+   */
+  nightWood?: boolean;
 }
 
 const near = (a: number, b: number, e = 0.006): boolean => Math.abs(a - b) <= e;
@@ -206,13 +212,13 @@ export const SURFACES: Readonly<Record<string, SurfaceSpec>> = Object.freeze({
   // 목재 실사화 (2026-12-04, timber/): the decks on the pine scan (true 14.5 cm boards, oiled: a little sheen), the frames on the oak,
   // the 정자's paint on the temple's 단청 atlas. Each board's / part's tone and the paints come in the vertex colour.
   // oiled 마루 (a finished honey tone beside the 석간주 posts; the raw pine read yellow next to them: lead review 12-04)
-  maru: { pbr: "wood_pine_natural", uv: { mode: "box" }, tint: [0.86, 0.66, 0.46], normalStrength: 1.3, roughness: 0.72, metalness: 0, vertexColors: true },
-  dancheong: { pbr: "dancheong_wood", uv: { mode: "box" }, tint: [1, 1, 1], normalStrength: 1, roughness: 0.9, metalness: 0, vertexColors: true },
-  dancheongUnder: { pbr: "dancheong_wood", uv: { mode: "box" }, tint: [1, 1, 1], normalStrength: 1, roughness: 0.9, metalness: 0, vertexColors: true, sun: 0 },
-  bridgeDeck: { pbr: "wood_pine_natural", uv: { mode: "box" }, tint: [1.05, 0.72, 0.48], normalStrength: 1.3, roughness: 0.85, metalness: 0, vertexColors: true },
-  bridgeOak: { pbr: "wood_oak", uv: { mode: "box" }, tint: [1.0, 0.66, 0.42], normalStrength: 1, roughness: 0.85, metalness: 0, vertexColors: true },
-  terraceDeck: { pbr: "wood_pine_natural", uv: { mode: "box" }, tint: [0.95, 0.66, 0.44], normalStrength: 1.3, roughness: 0.85, metalness: 0, vertexColors: true, nightGlow: [0.042, 0.03, 0.006] },
-  walnut: { pbr: "wood_oak", uv: { mode: "box" }, tint: [0.46, 0.28, 0.16], normalStrength: 0.8, roughness: 0.8, metalness: 0, vertexColors: true, nightGlow: [0.04, 0.022, 0.011] },
+  maru: { pbr: "wood_pine_natural", uv: { mode: "box" }, tint: [0.86, 0.66, 0.46], normalStrength: 1.3, roughness: 0.72, metalness: 0, vertexColors: true, nightWood: true },
+  dancheong: { pbr: "dancheong_wood", uv: { mode: "box" }, tint: [1, 1, 1], normalStrength: 1, roughness: 0.9, metalness: 0, vertexColors: true, nightWood: true },
+  dancheongUnder: { pbr: "dancheong_wood", uv: { mode: "box" }, tint: [1, 1, 1], normalStrength: 1, roughness: 0.9, metalness: 0, vertexColors: true, sun: 0, nightWood: true },
+  bridgeDeck: { pbr: "wood_pine_natural", uv: { mode: "box" }, tint: [1.05, 0.72, 0.48], normalStrength: 1.3, roughness: 0.85, metalness: 0, vertexColors: true, nightWood: true },
+  bridgeOak: { pbr: "wood_oak", uv: { mode: "box" }, tint: [1.0, 0.66, 0.42], normalStrength: 1, roughness: 0.85, metalness: 0, vertexColors: true, nightWood: true },
+  terraceDeck: { pbr: "wood_pine_natural", uv: { mode: "box" }, tint: [0.95, 0.66, 0.44], normalStrength: 1.3, roughness: 0.85, metalness: 0, vertexColors: true, nightGlow: [0.042, 0.03, 0.006], nightWood: true },
+  walnut: { pbr: "wood_oak", uv: { mode: "box" }, tint: [0.46, 0.28, 0.16], normalStrength: 0.8, roughness: 0.8, metalness: 0, vertexColors: true, nightGlow: [0.04, 0.022, 0.011], nightWood: true },
 });
 
 

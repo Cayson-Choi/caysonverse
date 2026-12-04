@@ -19,6 +19,7 @@ import {
 import { createPbrMaterial, pbrSetInfo, pbrTierFor, type PbrSet } from "./pbr/pbrLibrary";
 import { pinPbrSet } from "./lots/lotTextures";
 import { patchHouseLight } from "./houses/housesPrep";
+import { patchNightWood, setNightWood } from "./timber/nightWood";
 import { litUniform, type VillageTier } from "./villageModelPrep";
 import { SURFACES, findSplits, geometryWithout, memorialTrimBoxes, mergeTaken, takeFaces, trimGeometry, type FaceSplit, type SurfaceSpec } from "./exteriorFaces";
 import { terraceParasol } from "./cafe/terraceParasol";
@@ -158,6 +159,7 @@ function litSurface(spec: SurfaceSpec, set: PbrSet): MeshStandardMaterial {
     m.customProgramCacheKey = () => `${key()}|dress-glow-${glow.join(",")}${spec.vertexColors ? "-vc" : ""}`;
     m.needsUpdate = true;
   }
+  if (spec.nightWood) patchNightWood(m);
   return m;
 }
 
@@ -389,6 +391,7 @@ export function ExteriorDress({ root, tier }: { root: Object3D; tier: VillageTie
           dress.undo();
         };
         if (import.meta.env.DEV) window.__cvDress = () => ({ meshes: dress.added.map((m) => m.name), triangles: dress.added.reduce((n, m) => n + m.geometry.getAttribute("position").count / 3, 0) });
+        if (import.meta.env.DEV) window.__cvNightWood = setNightWood;
       } catch (e) {
         // an optional dressing: the village stands without it
         console.error("[exterior dress]", e);
@@ -402,6 +405,7 @@ export function ExteriorDress({ root, tier }: { root: Object3D; tier: VillageTie
       undo?.();
       for (const t of textures) t.dispose();
       if (import.meta.env.DEV) delete window.__cvDress;
+      if (import.meta.env.DEV) delete window.__cvNightWood;
     };
   }, [root, tier, gl]);
   return null;
@@ -411,5 +415,7 @@ declare global {
   interface Window {
     /** DEV only: the exterior dress's new meshes and their triangle count. */
     __cvDress?: () => { meshes: string[]; triangles: number };
+    /** DEV only: try the rebuilt timber's night look (NIGHT_WOOD) live. */
+    __cvNightWood?: (o: { tint?: readonly [number, number, number]; desat?: number; sheen?: number }) => void;
   }
 }
