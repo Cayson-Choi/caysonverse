@@ -68,8 +68,9 @@ function note(id: string, tier: PbrTier): void {
 const keeps = new Map<string, number>();
 /**
  * Hold a library set without ever freeing it (the castle walls, village and park side): others' let-go no longer frees it under the
- * holder, and the holder's own going leaves it loaded (the village's exterior dress still uses some of these sets without holding them;
- * fix/tex-wood makes it a holder). Not counted in a visit's snapshot below, so the snapshot keeps protecting those unheld users.
+ * holder, and the holder's own going leaves it loaded (written when the village's exterior dress used these sets without holding them;
+ * it holds them now while it is on, village/dressSets.ts, so this is the cautious side). Not counted in a visit's snapshot below, so the
+ * snapshot keeps protecting unheld users.
  */
 export function keepPbrSet(id: string, tier: PbrTier, gl: WebGLRenderer): Promise<PbrSet> {
   const key = `${id}@${tier}`;
@@ -89,8 +90,10 @@ export function unkeepPbrSet(id: string, tier: PbrTier): void {
  * A library set for the park, held for the visit (the buildings' sets, the fountain's granite, the lamps' iron); once a visit (every
  * later call returns the same load: a failed set is not fetched again on each render). When the visit ends it is freed if the park
  * brought it in or someone held it (to free it) at the visit's first hold, so it is theirs to free; a set others keep loaded without
- * holding it stays (as do the keepers' sets: keepPbrSet does not count here). That snapshot stays until every village user of these sets
- * holds them (the castle walls keep theirs; ExteriorDress holds from fix/tex-wood): then the visit can always free.
+ * holding it stays (as do the keepers' sets: keepPbrSet does not count here). Every village user of the park's sets holds them now (the
+ * lot banks, the castle walls' keep, the exterior dress while it is on: village/dressSets.ts), but the village still reads other library
+ * sets without a hold (the lake shore, the creek, the falls and the temple pond: gravel, dirt_path, rock): the snapshot stays, so a set a
+ * future unheld user shares with the park is never freed under it.
  */
 export function holdParkSet(id: string, tier: PbrTier, gl: WebGLRenderer): Promise<PbrSet> {
   const key = `${id}@${tier}`;

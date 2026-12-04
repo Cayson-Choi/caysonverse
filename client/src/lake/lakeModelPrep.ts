@@ -21,6 +21,7 @@
 import { groundOld } from "../village/ground/groundMode";
 import { clipAtSidewalk, wornEdges } from "./lakeTrailEdge";
 import { dressLakeOffice } from "./lakeOfficeJoinery";
+import { openLakePavilionGaps, underlayLakePavilion } from "./lakePavilionFloor";
 import {
   BufferAttribute,
   BufferGeometry,
@@ -344,6 +345,10 @@ export function prepareLakeStructures(root: Object3D, day: Texture | null = null
   structuresNightMap.value = night;
   const glows: LakeDressed["glows"] = [];
   const own = dressLakeOffice(root);
+  // the pavilion floor's gaps: the boards' long sides (bleeding light-map lines) out, a dark underlay in (lakePavilionFloor.ts)
+  own.push(...openLakePavilionGaps(root).geometries);
+  const under = underlayLakePavilion(root);
+  if (under) own.push(under.geometry);
   const lampHeads: Vector3[] = [];
   root.updateWorldMatrix(true, true);
   root.traverse((o) => {

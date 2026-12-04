@@ -13,6 +13,8 @@ import { CompressedTexture, NoColorSpace, RepeatWrapping, SRGBColorSpace, type W
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const loadCalls: string[] = [];
+/** When `held`, each file load waits here to be finished or failed by the test (a load in flight). */
+const pendingLoads: { held: boolean; loads: { finish: () => void; fail: () => void }[] } = { held: false, loads: [] };
 vi.mock("three/examples/jsm/loaders/KTX2Loader.js", () => {
   class KTX2Loader {
     setTranscoderPath() {
@@ -29,6 +31,10 @@ vi.mock("three/examples/jsm/loaders/KTX2Loader.js", () => {
       loadCalls.push(url);
       const t = new CompressedTexture([], 4, 4);
       t.colorSpace = url.includes("_albedo") ? SRGBColorSpace : NoColorSpace;
+      if (pendingLoads.held)
+        return new Promise<CompressedTexture>((resolve, reject) =>
+          pendingLoads.loads.push({ finish: () => resolve(t), fail: () => reject(new Error(`${url}: 404`)) }),
+        );
       return Promise.resolve(t);
     }
   }
@@ -165,6 +171,8 @@ describe("PBR loader API", () => {
   beforeEach(() => {
     _resetPbrCacheForTests();
     loadCalls.length = 0;
+    pendingLoads.held = false;
+    pendingLoads.loads.length = 0;
   });
 
   it("maps quality tiers and file tiers", () => {
@@ -242,5 +250,47 @@ describe("PBR loader API", () => {
     expect([...disposed]).toEqual(own); // the three clones (the ORM one sits in three slots), no original
     await releasePbrSet("plaza_granite", "1k");
     expect(pbrSetCached("plaza_granite", "1k")).toBe(false);
+  });
+
+  /** Let every promise callback waiting on settled loads run. */
+  const settle = () => new Promise<void>((r) => setTimeout(r, 0));
+
+  it("releasing a set whose load is in flight and then fails resolves, nothing to free (re-review 12-04: no unhandled rejection)", async () => {
+    pendingLoads.held = true;
+    const load = getPbrSet("grass", "1k", renderer);
+    load.catch(() => {}); // the loader's own user sees the failure
+    const released = releasePbrSet("grass", "1k"); // a holder's let-go calls it as `void`
+    expect(pbrSetCached("grass", "1k")).toBe(false);
+    for (const l of pendingLoads.loads.splice(0)) l.fail();
+    await expect(released).resolves.toBeUndefined();
+    await expect(load).rejects.toThrow(/404/);
+  });
+
+  it("an old load failing after its set was released and asked for again never forgets the newer load (re-review 12-04)", async () => {
+    pendingLoads.held = true;
+    const old = getPbrSet("grass", "1k", renderer);
+    old.catch(() => {});
+    void releasePbrSet("grass", "1k"); // let go while in flight
+    const newer = getPbrSet("grass", "1k", renderer); // a new holder: a load of its own
+    expect(newer).not.toBe(old);
+    const [oldLoads, newLoads] = [pendingLoads.loads.slice(0, 3), pendingLoads.loads.slice(3)];
+    expect(newLoads.length).toBe(3);
+    for (const l of oldLoads) l.fail();
+    await settle();
+    expect(pbrSetCached("grass", "1k")).toBe(true); // still the newer load's
+    expect(getPbrSet("grass", "1k", renderer)).toBe(newer); // shared, not loaded a third time
+    for (const l of newLoads) l.finish();
+    const set = await newer;
+    const disposed: unknown[] = [];
+    for (const t of [set.map, set.normalMap, set.orm]) t.addEventListener("dispose", () => disposed.push(t));
+    await releasePbrSet("grass", "1k"); // so it can still be freed
+    expect(disposed).toEqual([set.map, set.normalMap, set.orm]);
+    expect(pbrSetCached("grass", "1k")).toBe(false);
+    // a newer load that fails is still forgotten
+    const again = getPbrSet("grass", "1k", renderer);
+    again.catch(() => {});
+    for (const l of pendingLoads.loads.slice(6)) l.fail();
+    await settle();
+    expect(pbrSetCached("grass", "1k")).toBe(false);
   });
 });

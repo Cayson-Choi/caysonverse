@@ -112,7 +112,7 @@ function releaseSet(id: string, tier: PbrTier, free = true): void {
     if (free) void releasePbrSet(id, tier);
   }
 }
-/** Hold a library set from outside the banks (the park's visit): the banks then never free it under its user. */
+/** Hold a library set from outside the banks (the park's visit, the village's exterior dress): the banks then never free it under its user. */
 export const holdPbrSet = acquireSet;
 /** Let go of a holdPbrSet; the last holder's going frees the set unless `free` is false. */
 export const letGoPbrSet = releaseSet;

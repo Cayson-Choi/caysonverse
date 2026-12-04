@@ -44,6 +44,23 @@ describe("loadTracker: every file three is fetching, whichever manager", () => {
     expect(got).toEqual(["A", "again", ["err", "404"]]);
   });
 
+  it("a hold counts as one request in flight until released (once); its end does not restart the quiet wait", () => {
+    let t = 0;
+    const { tracker } = createLoadTracker(() => t);
+    t = 3;
+    const release = tracker.hold("exterior-dress");
+    expect(tracker.pending()).toBe(1);
+    expect(tracker.urls()).toEqual(["(exterior-dress)"]);
+    expect(tracker.lastChange()).toBe(3);
+    t = 10;
+    release();
+    release();
+    expect(tracker.pending()).toBe(0);
+    expect(tracker.ended()).toBe(1);
+    expect(tracker.urls()).toEqual([]);
+    expect(tracker.lastChange()).toBe(3);
+  });
+
   it("a load that throws at once is not left counted", () => {
     const { tracker, trackLoaderPrototype } = createLoadTracker();
     class Bad {
@@ -61,19 +78,24 @@ describe("loadTracker: every file three is fetching, whichever manager", () => {
     expect(loadTracker.pending()).toBeGreaterThanOrEqual(0);
   });
 
-  it("holds a piece of work as one request in flight until it is released, once", () => {
+  it("the exterior dress's hold and the lawn's are each one request: the load waits for both, each counted once", () => {
     let t = 0;
     const { tracker } = createLoadTracker(() => t);
-    t = 5;
-    const release = tracker.hold("lawn");
-    expect(tracker.pending()).toBe(1);
-    expect(tracker.urls()).toEqual(["lawn"]);
-    expect(tracker.lastChange()).toBe(5);
-    t = 9;
-    release();
-    release();
+    const dress = tracker.hold("exterior-dress");
+    t = 2;
+    const lawn = tracker.hold("lawn@2k");
+    expect(tracker.pending()).toBe(2);
+    expect(tracker.started()).toBe(2);
+    expect(tracker.urls()).toEqual(["(exterior-dress)", "(lawn@2k)"]);
+    t = 7;
+    dress();
+    dress();
+    expect(tracker.pending()).toBe(1); // still waiting for the lawn
+    expect(tracker.urls()).toEqual(["(lawn@2k)"]);
+    lawn();
+    lawn();
     expect(tracker.pending()).toBe(0);
-    expect(tracker.ended()).toBe(1);
-    expect(tracker.lastChange()).toBe(9);
+    expect(tracker.ended()).toBe(2);
+    expect(tracker.lastChange()).toBe(2);
   });
 });

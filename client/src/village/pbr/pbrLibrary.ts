@@ -163,7 +163,7 @@ export function getPbrSet(id: string, tier: PbrTier, renderer: WebGLRenderer): P
   if (!p) {
     const info = pbrSetInfo(id);
     const ktx = getPbrKtx2Loader(renderer);
-    p = Promise.all(PBR_MAP_KINDS.map((kind) => ktx.loadAsync(pbrUrl(id, tier, kind)))).then(([a, n, o]) => ({
+    const load: Promise<PbrSet> = Promise.all(PBR_MAP_KINDS.map((kind) => ktx.loadAsync(pbrUrl(id, tier, kind)))).then(([a, n, o]) => ({
       id,
       tier,
       info,
@@ -171,8 +171,12 @@ export function getPbrSet(id: string, tier: PbrTier, renderer: WebGLRenderer): P
       normalMap: configure(n!, "normal", tier, renderer),
       orm: configure(o!, "orm", tier, renderer),
     }));
-    p.catch(() => cache.delete(key));
-    cache.set(key, p);
+    // forget a failed load only while it is still this key's (released in flight and asked again: the newer one stays, re-review 12-04)
+    load.catch(() => {
+      if (cache.get(key) === load) cache.delete(key);
+    });
+    cache.set(key, load);
+    p = load;
   }
   return p;
 }
@@ -188,7 +192,9 @@ export async function releasePbrSet(id: string, tier: PbrTier): Promise<void> {
   const p = cache.get(key);
   if (!p) return;
   cache.delete(key);
-  const set = await p;
+  // a load in flight that then fails has nothing to free (and its rejection is the loader's, not the caller's: re-review 12-04)
+  const set = await p.catch(() => null);
+  if (!set) return;
   set.map.dispose();
   set.normalMap.dispose();
   set.orm.dispose();
