@@ -6,11 +6,13 @@ import type { Mesh } from "three";
 import { isTouchDevice } from "../device";
 import { DRACO_PATH } from "../game/hub/hubModelPrep";
 import { tactileStuds } from "./busStopDetails";
+import { dressShelter } from "./street/shelterSurfaces";
 
 /**
  * The bus stop's waiting pad, shelter and stop sign (`village_busstop.glb`, art/village/tools/build_busstop.py), modelled
  * in world coordinates so it is placed as it is. The shelter stands at the back of a paved pad with room to walk between
- * it and the bus (shared/village/villageLayout.ts BUS_STOP_PAD, busShelterColliders); it is lit live like the signals.
+ * it and the bus (shared/village/villageLayout.ts BUS_STOP_PAD, busShelterColliders); it is lit live like the signals. Its painted
+ * metal is a powder coat, its bench's slats show their grain (street/shelterSurfaces.ts).
  */
 export const BUSSTOP_MODEL_URL = versionedUrl("/models/village/village_busstop.glb");
 
@@ -31,6 +33,8 @@ export function BusStopShelter() {
     });
     return s;
   }, [gltf]);
+  // the painted metal's powder coat and the bench's oak grain (street/shelterSurfaces.ts)
+  useLayoutEffect(() => dressShelter(scene), [scene]);
   const details = useRef<ReturnType<typeof tactileStuds> | null>(null);
   useLayoutEffect(() => {
     if (!scene.getObjectByName("pad_tactile")) return;

@@ -2,8 +2,10 @@ import { versionedUrl } from "./modelUrl";
 import { Suspense, useEffect, useMemo } from "react";
 import { useFrame } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
-import { BoxGeometry, CanvasTexture, Color, Group, Mesh as ThreeMesh, MeshStandardMaterial as StdMaterial, PlaneGeometry, RepeatWrapping, SRGBColorSpace, TextureLoader, Vector2, type Material, type Mesh, type MeshStandardMaterial, type Object3D, type Texture } from "three";
-import { projectMetreUV } from "../land/parkShapes";
+import { BoxGeometry, CanvasTexture, Color, Group, Mesh as ThreeMesh, MeshStandardMaterial as StdMaterial, PlaneGeometry, SRGBColorSpace, type Material, type Mesh, type MeshStandardMaterial, type Object3D } from "three";
+import { pbrSetInfo } from "./pbr/pbrLibrary";
+import { planarMetreUv1 } from "./street/metreUv";
+import { STREET_STEEL, bindStreetSet } from "./street/streetSurfaces";
 import { signalPoleSpots } from "@caysonverse/shared/village/crossings";
 import { DRACO_PATH } from "../game/hub/hubModelPrep";
 import { transitNowMs } from "../net/transitSync";
@@ -112,8 +114,12 @@ function apply(l: Lamps, s: LampState, ctx: CanvasRenderingContext2D | null, tex
   if (ctx && tex) drawCountdown(ctx, tex, s.countdown.seconds, s.countdown.color);
 }
 
-/** The signal heads' housings (M_sig_black): a flat near-black in the file. Powder-coated graphite steel with orange-peel relief. */
-const SIG_PAINT_URLS = [versionedUrl("/textures/park/PaintedMetal013_n.webp"), versionedUrl("/textures/park/PaintedMetal013_r.webp")] as const;
+/**
+ * The signal heads' housings (M_sig_black): a flat near-black in the file. Powder-coated graphite steel, brand-new: the coat's fine
+ * orange peel and satin sheen (street/streetSurfaces.ts steel_painted; it was the park's PaintedMetal013, a weathered, peeling scan).
+ * The poles (M_sig_zinc): new hot-dip galvanised steel, its grey metal with the same scan's faint mottle in its sheen.
+ */
+const SIG_COAT = Object.freeze({ housing: "#4b525b", housingRoughness: 0.45, housingPeel: 0.8, zincRoughness: 0.42, zincRelief: 0.3 });
 
 /** A small sticker (canvas): a yellow service label with a bar code. */
 function stickerTexture(): CanvasTexture {
@@ -179,22 +185,22 @@ function cabinetDetail(): Group {
 
 function SignalUnits() {
   const gltf = useGLTF(SIGNALS_MODEL_URL, DRACO_PATH);
-  // housings: graphite painted steel with relief, UVs in metres (the file has none)
+  // housings: graphite powder-coated steel; poles: galvanised steel. UVs in metres (the file has none), the street's steel scan on them.
   useMemo(() => {
-    const loader = new TextureLoader();
-    const prep = (t: Texture) => {
-      t.wrapS = t.wrapT = RepeatWrapping;
-      t.anisotropy = 4;
-      return t;
-    };
-    const normal = prep(loader.load(SIG_PAINT_URLS[0]));
-    const rough = prep(loader.load(SIG_PAINT_URLS[1]));
-    const paint = new StdMaterial({ name: "M_sig_black", color: new Color("#4b525b"), roughness: 0.62, metalness: 0.05, normalMap: normal, normalScale: new Vector2(0.5, 0.5), roughnessMap: rough, side: 2 });
+    const meanRough = pbrSetInfo(STREET_STEEL).meanOrm?.[1] ?? 0.65;
+    const C = SIG_COAT;
+    const paint = bindStreetSet(new StdMaterial({ name: "M_sig_black", color: new Color(C.housing), roughness: C.housingRoughness / meanRough, metalness: 0, side: 2 }), STREET_STEEL, { normal: C.housingPeel });
     gltf.scene.traverse((o) => {
       const mesh = o as Mesh;
-      if (!mesh.isMesh || !/sig_black/.test(mesh.name) || (mesh.userData as { cvPainted?: boolean }).cvPainted) return;
-      mesh.geometry = projectMetreUV(mesh.geometry, 0.6);
-      mesh.material = paint;
+      if (!mesh.isMesh || !/sig_black|sig_zinc/.test(mesh.name) || (mesh.userData as { cvPainted?: boolean }).cvPainted) return;
+      let material: Material = paint;
+      if (/sig_zinc/.test(mesh.name)) {
+        const zinc = (mesh.material as MeshStandardMaterial).clone();
+        zinc.roughness = C.zincRoughness / meanRough;
+        material = bindStreetSet(zinc, STREET_STEEL, { normal: C.zincRelief });
+      }
+      mesh.geometry = planarMetreUv1(mesh.geometry);
+      mesh.material = material;
       (mesh.userData as { cvPainted?: boolean }).cvPainted = true;
     });
   }, [gltf]);

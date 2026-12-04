@@ -9,8 +9,8 @@
 // swap of the same kind and channel never recompiles. The sets are held (lots/lotTextures holdPbrSet) while the village is up.
 
 import { DataTexture, NoColorSpace, RGBAFormat, RepeatWrapping, SRGBColorSpace, UnsignedByteType, Vector2, type MeshStandardMaterial, type Texture, type WebGLRenderer } from "three";
-import { pbrNormalScaleY, pbrSetInfo, pbrTextures, type PbrSet, type PbrTier } from "../pbr/pbrLibrary";
-import { holdPbrSet, letGoPbrSet } from "../lots/lotTextures";
+import { pbrNormalScaleY, pbrSetCached, pbrSetInfo, pbrTextures, type PbrSet, type PbrTier } from "../pbr/pbrLibrary";
+import { holdPbrSet, letGoPbrSet, pbrSetHolders } from "../lots/lotTextures";
 
 export const STREET_STEEL = "steel_painted";
 export const STREET_FABRIC = "fabric_upholstery";
@@ -132,17 +132,36 @@ export function streetSetReady(id: StreetSetId): boolean {
   return loaded.has(id);
 }
 
+/** How long (ms) after the village goes its street sets are let go (a remount at once, React's dev double effect, finds them in). */
+export const STREET_KEEP_MS = 3000;
+
+/** The sets' current hold: whether each may be freed when let go (it was not loaded before, or a bank holds it: dressSets.ts' rule). */
+interface StreetHold {
+  free: Map<StreetSetId, boolean>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+let session: StreetHold | null = null;
+
 /**
  * Hold the street sets while the village is up (call from an effect; returns the let-go). The first holder starts the loads; the last
- * one's going puts every bound material back on its stand-ins and lets the sets go (freed when nobody else holds them).
+ * one's going, STREET_KEEP_MS later, puts every bound material back on its stand-ins and lets the sets go (freed when this hold brought
+ * them in and nobody else holds them, never a set others keep loaded without holding it).
  */
 export function holdStreetSets(gl: WebGLRenderer): () => void {
   holds++;
-  if (holds === 1) {
+  const now = session as StreetHold | null;
+  if (now?.timer) {
+    // held again before the let-go: the sets stay
+    clearTimeout(now.timer);
+    now.timer = null;
+  } else if (!now) {
+    const s: StreetHold = { free: new Map(), timer: null };
+    session = s;
     for (const id of STREET_SET_IDS) {
+      s.free.set(id, !pbrSetCached(id, STREET_SET_TIER) || pbrSetHolders(id, STREET_SET_TIER) > 0);
       holdPbrSet(id, STREET_SET_TIER, gl)
         .then((set) => {
-          if (holds === 0 || loaded.has(id)) return;
+          if (session !== s || loaded.has(id)) return;
           loaded.set(id, set);
           for (const b of bindings.get(id) ?? []) apply(b, set);
         })
@@ -154,12 +173,17 @@ export function holdStreetSets(gl: WebGLRenderer): () => void {
     if (!held) return;
     held = false;
     holds--;
-    if (holds > 0) return;
-    for (const id of STREET_SET_IDS) {
-      for (const b of bindings.get(id) ?? []) revert(b);
-      loaded.delete(id);
-      letGoPbrSet(id, STREET_SET_TIER);
-    }
+    const s = session;
+    if (holds > 0 || !s) return;
+    s.timer = setTimeout(() => {
+      if (session !== s || holds > 0) return;
+      session = null;
+      for (const id of STREET_SET_IDS) {
+        for (const b of bindings.get(id) ?? []) revert(b);
+        loaded.delete(id);
+        letGoPbrSet(id, STREET_SET_TIER, s.free.get(id) ?? true);
+      }
+    }, STREET_KEEP_MS);
   };
 }
 
