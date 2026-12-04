@@ -4,6 +4,14 @@ import { BufferGeometry, Float32BufferAttribute } from "three";
 export type V3 = [number, number, number];
 
 export class GeoBuilder {
+  /**
+   * Timber: every box face's u runs along the face's longer side (the grain along a post, a rail, a board), whatever the box's axes. The
+   * default keeps each face's own axes (u along the box's third axis on the x faces, along x elsewhere).
+   */
+  readonly grainLong: boolean;
+  constructor(opts: { grainLong?: boolean } = {}) {
+    this.grainLong = opts.grainLong ?? false;
+  }
   readonly pos: number[] = [];
   readonly nor: number[] = [];
   readonly uv: number[] = [];
@@ -95,7 +103,7 @@ export class GeoBuilder {
 
   /**
    * A box centred at `c` with half sizes (hx, hy, hz) along the unit axes ax / ay (az = ax x ay). uvScale: metres per texture repeat
-   * (0 = the whole face 0..1).
+   * (0 = the whole face 0..1). A `grainLong` builder turns each face's u along its longer side.
    */
   box(c: V3, ax: V3, ay: V3, hx: number, hy: number, hz: number, color: V3, uvScale = 0): void {
     const az = cross(ax, ay);
@@ -109,7 +117,9 @@ export class GeoBuilder {
       [neg(az), ax, ay, hx, hy],
     ];
     const half = [hx, hx, hy, hy, hz, hz];
-    faces.forEach(([n, u, v, hu, hv], f) => {
+    faces.forEach(([n, u0, v0, hu0, hv0], f) => {
+      const swap = this.grainLong && hv0 > hu0;
+      const [u, v, hu, hv] = swap ? [v0, u0, hv0, hu0] : [u0, v0, hu0, hv0];
       const o: V3 = [c[0] + n[0] * half[f]!, c[1] + n[1] * half[f]!, c[2] + n[2] * half[f]!];
       const base = this.vertices;
       for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {

@@ -111,8 +111,10 @@ float cwMacro = cwNoise( vec2( cwWorld.x + cwWorld.z, cwWorld.y * 1.6 ) / 15.0 )
 vec3 cwStone = diffuseColor.rgb * cwTone * vec3( 1.0 + cwWarm, 1.0, 1.0 - cwWarm * 1.2 ) * ( 0.9 + 0.2 * cwMacro );
 vec3 cwLime = vec3( dot( diffuseColor.rgb, vec3( 0.333 ) ) ) * vec3( 1.06, 1.03, 0.96 ) * 0.92;
 diffuseColor.rgb = mix( cwStone * ( 1.0 - 0.3 * cwGroove ), cwLime * 0.8, cwMortar );
+#ifdef CW_GROUND
 // the footing course a shade darker, and the ground's occlusion at the wall's foot
 diffuseColor.rgb *= ( cwLocalY < 0.9 ? 0.86 : 1.0 ) * mix( 0.62, 1.0, smoothstep( -0.1, 1.4, cwLocalY ) );
+#endif
 // bevelled arrises: the normal leans toward the nearest joint over the last 3 cm (faded once a pixel is wider than the bevel)
 float cwBev = 0.03;
 float cwFade = clamp( cwBev / ( 3.0 * cwPx ), 0.0, 1.0 );
@@ -122,8 +124,12 @@ vec2 cwTilt = vec2(
 ) * 0.85 * cwFade * ( 1.0 - cwMortar );
 `;
 
-/** Patch a MeshStandardMaterial (the PBR library's stone_ashlar, metre uvs) into the castle's cut stone. */
-export function patchCastleStone(m: MeshStandardMaterial, tileMeters = 3): void {
+/**
+ * Patch a MeshStandardMaterial (the PBR library's stone_ashlar, metre uvs) into the castle's cut stone. `ground` false leaves out the
+ * wall's darker footing course and its ground occlusion (a shop's low plinth is all footing: the wall's 1.4 m fade would darken all of it).
+ */
+export function patchCastleStone(m: MeshStandardMaterial, tileMeters = 3, { ground = true }: { ground?: boolean } = {}): void {
+  if (ground) m.defines = { ...m.defines, CW_GROUND: "" };
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", `#include <common>\n${VERT_HEAD}`)
@@ -134,5 +140,5 @@ export function patchCastleStone(m: MeshStandardMaterial, tileMeters = 3): void 
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 0.97, cwMortar );")
       .replace("mapN.xy *= normalScale;", "mapN.xy *= normalScale;\n\tmapN.xy += cwTilt;");
   };
-  m.customProgramCacheKey = () => `castle-stone-${tileMeters}`;
+  m.customProgramCacheKey = () => `castle-stone-${tileMeters}${ground ? "" : "-nog"}`;
 }

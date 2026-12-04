@@ -46,13 +46,13 @@ describe("park booth backs", () => {
     const built = buildBooth(spec);
     const back = spec.z - spec.d / 2;
     let behind = 0;
-    for (const g of [built.wood, built.stone, built.goods]) {
+    for (const g of [built.wood, built.painted, built.stone, built.dressed, built.goods]) {
       const p = g.getAttribute("position");
       for (let i = 0; i < p.count; i++) {
         const z = p.getZ(i);
         if (z >= back - 1e-6) continue;
         // nothing past the plinth's step, nothing wider than the booth's eaves
-        if (z > back - 0.15 || g === built.stone) {
+        if (z > back - 0.15 || g === built.stone || g === built.dressed) {
           expect(z).toBeGreaterThan(back - 0.41);
           expect(Math.abs(p.getX(i) - spec.x)).toBeLessThan(spec.w / 2 + 0.6);
         }

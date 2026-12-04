@@ -64,7 +64,11 @@ function shopDisplay(goods: GeoBuilder, id: string, at: WindowPoint, face: V3): 
   }
 }
 
-export function addShopWindow(w: ShopWindow, id: string, wood: GeoBuilder, cloth: GeoBuilder, glass: GeoBuilder, shutter: V3): void {
+/**
+ * One window: `wood` takes the painted joinery (frames, shutters, the reveal's lining, the box brackets), `oak` (default `wood`) the
+ * natural timber (the display shelf, the flower box).
+ */
+export function addShopWindow(w: ShopWindow, id: string, wood: GeoBuilder, cloth: GeoBuilder, glass: GeoBuilder, shutter: V3, oak: GeoBuilder = wood): void {
   const f = w.out;
   const at: WindowPoint = (d, y, l) => [w.x + f[0] * d - f[2] * l, y, w.z + f[2] * d + f[0] * l];
   const frame: V3 = [0.92, 0.88, 0.76];
@@ -83,7 +87,7 @@ export function addShopWindow(w: ShopWindow, id: string, wood: GeoBuilder, cloth
   }
   curtains(cloth, at, f);
   if (w.front) {
-    wood.box(at(0.35, 1.748, 0), f, Y, 0.115, 0.032, 0.705, [0.52, 0.34, 0.21], 1);
+    oak.box(at(0.35, 1.748, 0), f, Y, 0.115, 0.032, 0.705, [0.52, 0.34, 0.21], 1);
     shopDisplay(cloth, id, at, f);
   }
   // One outward-facing pane. Interior display, recess, mullion and sill are at distinct depths.
@@ -99,12 +103,12 @@ export function addShopWindow(w: ShopWindow, id: string, wood: GeoBuilder, cloth
   const { depth, width, side, offset, soilY } = WINDOW_BOX;
   const timber: V3 = [0.52, 0.315, 0.182];
   for (const dir of [-1, 1]) {
-    wood.box(at(offset + dir * (depth - side) / 2, 1.235, 0), f, Y, side / 2, 0.128, width / 2, timber, 1);
-    wood.box(at(offset, 1.235, dir * (width - side) / 2), f, Y, depth / 2 - side, 0.128, side / 2, timber, 1);
+    oak.box(at(offset + dir * (depth - side) / 2, 1.235, 0), f, Y, side / 2, 0.128, width / 2, timber, 1);
+    oak.box(at(offset, 1.235, dir * (width - side) / 2), f, Y, depth / 2 - side, 0.128, side / 2, timber, 1);
     wood.box(at(0.42, 1.082, dir * 0.53), f, Y, 0.34, 0.025, 0.03, [0.11, 0.10, 0.08], 1);
     wood.cylinder(at(0.11, 0.83, dir * 0.53), at(0.66, 1.063, dir * 0.53), 0.021, 0.021, 5, [0.11, 0.10, 0.08]);
   }
-  wood.box(at(offset, 1.12, 0), f, Y, depth / 2 - side, 0.012, width / 2 - side, timber, 1);
+  oak.box(at(offset, 1.12, 0), f, Y, depth / 2 - side, 0.012, width / 2 - side, timber, 1);
   // Damp compost under the plants. A low ridge breaks up the surface inside the wood lip.
   const soil = cloth.vertices;
   for (let i = 0; i <= 12; i++) {

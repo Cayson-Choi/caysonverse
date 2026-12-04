@@ -41,6 +41,7 @@ import { WheelWorld } from "./WheelWorld";
 import { MoonBoatWorld } from "./MoonBoatWorld";
 import { DropTowerWorld } from "./DropTowerWorld";
 import { Shops } from "./ParkShops";
+import { loadParkSurfaceSets, ParkSurfaceContext, parkSurfaceTier, useParkSurfaceSets } from "./parkSurfaces";
 import { ParkMountains, ParkScenery } from "./ParkScenery";
 import { ParkProps } from "./ParkProps";
 import { ParkBenches } from "./ParkBenches";
@@ -548,39 +549,45 @@ function ParkReadyProbe() {
 }
 
 export function ParkWorld({ tier }: { tier: VillageTier }) {
+  const gl = useThree((s) => s.gl);
+  // the buildings' library sets (the village's own, usually on the GPU already) start with the park's other files
+  loadParkSurfaceSets(parkSurfaceTier(tier), gl);
   useParkAssets(isTouchDevice);
+  const surfaces = useParkSurfaceSets(tier, gl);
   const all = useLoader(TextureLoader, ALL_PARK_URLS) as Texture[];
   const pine = useLoader(TextureLoader, PINE_URL) as Texture;
   const env = useSkyEnv();
   // (the veil lifts in ParkReadyProbe: once the park has really been DRAWN, not merely mounted)
   return (
-    <group>
-      <ParkReadyProbe />
-      <ParkAltitudeProbe />
-      <ParkSky />
-      <ParkHighClouds />
-      <Ground all={all} />
-      <Shops all={all} />
-      <ParkGateLot tier={tier} />
-      {wallMode() === "on" && <CastleWall id="park" plan={PARK_WALL_PLAN} heightAt={parkGroundHeight} tier={tier === "high" ? "high" : "low"} look={PARK_WALL_LOOK} lampsOn="inner" shadows={!isTouchDevice} />}
-      <Fountain env={env} tier={tier} />
-      <ParkVegetation />
-      <Lamps tier={tier} />
-      <Beds all={all} />
-      <ParkBenches pine={pine} />
-      <ParkProps all={all} />
-      <ParkScenery all={all} />
-      <Suspense fallback={null}>
-        <ParkMountains tier={tier === "high" ? "high" : "low"} />
-      </Suspense>
-      <Suspense fallback={null}>
-        <ParkVillageView />
-      </Suspense>
-      <CoasterWorld all={all} pine={pine} env={env} />
-      <CarouselWorld env={env} all={all} />
-      <WheelWorld env={env} all={all} />
-      <MoonBoatWorld all={all} />
-      <DropTowerWorld all={all} />
-    </group>
+    <ParkSurfaceContext value={surfaces}>
+      <group>
+        <ParkReadyProbe />
+        <ParkAltitudeProbe />
+        <ParkSky />
+        <ParkHighClouds />
+        <Ground all={all} />
+        <Shops all={all} />
+        <ParkGateLot tier={tier} />
+        {wallMode() === "on" && <CastleWall id="park" plan={PARK_WALL_PLAN} heightAt={parkGroundHeight} tier={tier === "high" ? "high" : "low"} look={PARK_WALL_LOOK} lampsOn="inner" shadows={!isTouchDevice} />}
+        <Fountain env={env} tier={tier} />
+        <ParkVegetation />
+        <Lamps tier={tier} />
+        <Beds all={all} />
+        <ParkBenches pine={pine} />
+        <ParkProps all={all} />
+        <ParkScenery all={all} />
+        <Suspense fallback={null}>
+          <ParkMountains tier={tier === "high" ? "high" : "low"} />
+        </Suspense>
+        <Suspense fallback={null}>
+          <ParkVillageView />
+        </Suspense>
+        <CoasterWorld all={all} pine={pine} env={env} />
+        <CarouselWorld env={env} all={all} />
+        <WheelWorld env={env} all={all} />
+        <MoonBoatWorld all={all} />
+        <DropTowerWorld all={all} />
+      </group>
+    </ParkSurfaceContext>
   );
 }

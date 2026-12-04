@@ -1,12 +1,14 @@
-import { useMemo } from "react";
-import { Color, DoubleSide, MeshStandardMaterial, type Texture } from "three";
+import { useEffect, useMemo } from "react";
+import { Color, DoubleSide, Euler, Matrix4, MeshStandardMaterial, Quaternion, Vector3, type Texture } from "three";
 import { GeoBuilder, norm, type V3 } from "./geoBuilder";
 import { addHipRoof, addLathe } from "./parkShapes";
 import { boothBoardTexture, chalkMenuTexture } from "./canvasTextures";
 import { parkMaterial, pickSet } from "./pbr";
+import { ashlarMaterial, dressedMaterial, oakMaterial, paintedMaterial, renderMaterial, useParkSurfaces, worldUv } from "./parkSurfaces";
 
 const X: V3 = [1, 0, 0];
 const Y: V3 = [0, 1, 0];
+const Z: V3 = [0, 0, 1];
 
 export interface BoothSpec {
   /** Centre of the footprint (m). */
@@ -110,7 +112,7 @@ function addCandyFloss(matte: GeoBuilder, x: number, baseY: number, z: number, t
  * proud of the back wall (nothing is cut), within 0.3 m of it.
  */
 export const BOOTH_BACK = Object.freeze({ doorW: 0.8, doorTop: 2.42, winW: 0.64, winY0: 1.32, winY1: 2.06 });
-function addBack(stone: GeoBuilder, wood: GeoBuilder, goods: GeoBuilder, s: BoothSpec) {
+function addBack(dressed: GeoBuilder, wood: GeoBuilder, painted: GeoBuilder, goods: GeoBuilder, s: BoothSpec) {
   const { x, z, w, d } = s;
   const zb = z - d / 2; // the back wall's outer face (it looks along -z)
   const floor = 0.37; // the plinth's cap
@@ -129,10 +131,11 @@ function addBack(stone: GeoBuilder, wood: GeoBuilder, goods: GeoBuilder, s: Boot
     const bw = B.doorW / boards;
     const bx = dx - hw + bw * (i + 0.5);
     const tone = 0.94 + 0.06 * Math.sin(i * 2.3);
-    wood.box([bx, (floor + B.doorTop) / 2, zb - 0.016], X, Y, bw / 2 - 0.0012, (B.doorTop - floor) / 2, 0.016, paint.map((c) => c * tone) as V3, 1);
+    // (box(Z, X): the board's third axis is vertical, so its face's u, the grain under the paint, runs up each board)
+    painted.box([bx, (floor + B.doorTop) / 2, zb - 0.016], Z, X, 0.016, bw / 2 - 0.0012, (B.doorTop - floor) / 2, paint.map((c) => c * tone) as V3, 1);
   }
   const ledges = [floor + 0.28, (floor + B.doorTop) / 2, B.doorTop - 0.24];
-  for (const ly of ledges) wood.box([dx, ly, zb - 0.044], X, Y, hw - 0.03, 0.055, 0.013, paint, 1);
+  for (const ly of ledges) painted.box([dx, ly, zb - 0.044], X, Y, hw - 0.03, 0.055, 0.013, paint, 1);
   for (let i = 0; i + 1 < ledges.length; i++) {
     // the brace climbs from the hinge side's lower ledge to the latch side's upper one
     const a: V3 = [dx - hw + 0.1, ledges[i]! + 0.04, zb - 0.044];
@@ -140,7 +143,7 @@ function addBack(stone: GeoBuilder, wood: GeoBuilder, goods: GeoBuilder, s: Boot
     const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const ax: V3 = [(b[0] - a[0]) / len, (b[1] - a[1]) / len, 0];
     const ay: V3 = [-ax[1], ax[0], 0];
-    wood.box([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, a[2]], ax, ay, len / 2, 0.045, 0.012, paint, 1);
+    painted.box([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, a[2]], ax, ay, len / 2, 0.045, 0.012, paint, 1);
   }
   // black iron T-hinges on the ledges' hinge ends, the ring latch on the other side
   for (const ly of [ledges[0]!, ledges[2]!]) {
@@ -158,7 +161,7 @@ function addBack(stone: GeoBuilder, wood: GeoBuilder, goods: GeoBuilder, s: Boot
   }
   goods.tube(ring, 0.007, 5, iron);
   // the stone step
-  stone.box([dx, 0.07, zb - 0.27], X, Y, hw + 0.16, 0.07, 0.13, [0.86, 0.84, 0.8], 1);
+  dressed.box([dx, 0.07, zb - 0.27], X, Y, hw + 0.16, 0.07, 0.13, [0.8, 0.78, 0.74], 1);
   // ── the window
   const wx = x + w * 0.22;
   const hwin = B.winW / 2;
@@ -170,17 +173,17 @@ function addBack(stone: GeoBuilder, wood: GeoBuilder, goods: GeoBuilder, s: Boot
   wood.box([wx, B.winY0 - 0.02, zb - 0.03], X, Y, hwin + 0.07, 0.02, 0.03, timber, 1);
   wood.box([wx, wy, zb - 0.022], X, Y, 0.015, hh, 0.012, timber, 1);
   wood.box([wx, wy, zb - 0.022], X, Y, hwin, 0.015, 0.012, timber, 1);
-  stone.box([wx, B.winY0 - 0.075, zb - 0.07], X, Y, hwin + 0.13, 0.035, 0.07, [0.9, 0.88, 0.84], 1);
+  dressed.box([wx, B.winY0 - 0.075, zb - 0.07], X, Y, hwin + 0.13, 0.035, 0.07, [0.86, 0.84, 0.8], 1);
   // the louvred shutters, folded back flat against the wall either side
   const sw = hwin + 0.02;
   for (const sx of [-1, 1]) {
     const cx = wx + sx * (hwin + 0.07 + sw / 2 + 0.01);
-    for (const ex of [-1, 1]) wood.box([cx + ex * (sw / 2 - 0.025), wy, zb - 0.018], X, Y, 0.025, hh + 0.07, 0.018, paint, 1);
-    for (const ey of [-1, 1]) wood.box([cx, wy + ey * (hh + 0.045), zb - 0.018], X, Y, sw / 2 - 0.05, 0.025, 0.018, paint, 1);
+    for (const ex of [-1, 1]) painted.box([cx + ex * (sw / 2 - 0.025), wy, zb - 0.018], X, Y, 0.025, hh + 0.07, 0.018, paint, 1);
+    for (const ey of [-1, 1]) painted.box([cx, wy + ey * (hh + 0.045), zb - 0.018], X, Y, sw / 2 - 0.05, 0.025, 0.018, paint, 1);
     const slats = 7;
     for (let i = 0; i < slats; i++) {
       const sy = wy - hh + 0.03 + ((2 * hh - 0.06) * (i + 0.5)) / slats;
-      wood.box([cx, sy, zb - 0.02], X, norm([0, 1, -0.7]), sw / 2 - 0.05, 0.05, 0.004, paint.map((c) => c * 0.92) as V3, 1);
+      painted.box([cx, sy, zb - 0.02], X, norm([0, 1, -0.7]), sw / 2 - 0.05, 0.05, 0.004, paint.map((c) => c * 0.92) as V3, 1);
     }
     goods.box([cx - sx * (sw / 2 - 0.02), wy, zb - 0.04], X, Y, 0.008, 0.02, 0.008, iron); // the shutter dog
   }
@@ -189,9 +192,11 @@ function addBack(stone: GeoBuilder, wood: GeoBuilder, goods: GeoBuilder, s: Boot
 /** The booth's parts as merged geometry per material (the goods and the awning stand out of the plaster). */
 export function buildBooth(s: BoothSpec) {
   const stone = new GeoBuilder();
+  const dressed = new GeoBuilder();
   const plaster = new GeoBuilder();
   const roof = new GeoBuilder();
-  const wood = new GeoBuilder();
+  const wood = new GeoBuilder({ grainLong: true });
+  const painted = new GeoBuilder({ grainLong: true });
   const cloth = new GeoBuilder();
   const goods = new GeoBuilder();
   const { x, z, w, d } = s;
@@ -206,9 +211,10 @@ export function buildBooth(s: BoothSpec) {
   const ww = Math.min(w - 1.2, s.kind === "snack" ? 2.7 : 2.0); // the window's width
   const white: V3 = [1, 1, 1];
 
-  // a stone plinth with a cap course, and the floor inside
-  stone.box([x, plinthH / 2, z], X, Y, hx + 0.1, plinthH / 2, hz + 0.1, [0.82, 0.8, 0.76], 2);
-  stone.box([x, plinthH + 0.03, z], X, Y, hx + 0.14, 0.03, hz + 0.14, [0.92, 0.9, 0.86], 2);
+  // a sandstone plinth (one 34 cm course of the castle's stone) under a dressed cap course
+  stone.box([x, plinthH / 2, z], X, Y, hx + 0.1, plinthH / 2, hz + 0.1, [0.9, 0.88, 0.84]);
+  worldUv(stone, 0);
+  dressed.box([x, plinthH + 0.03, z], X, Y, hx + 0.14, 0.03, hz + 0.14, [0.86, 0.84, 0.8]);
   // the walls: back, two sides and the front in four pieces round the service window
   plaster.box([x, (plinthH + wallTop) / 2, z - hz + t / 2], X, Y, hx, (wallTop - plinthH) / 2, t / 2, white, 2);
   for (const sx of [-1, 1]) plaster.box([x + sx * (hx - t / 2), (plinthH + wallTop) / 2, z], X, Y, t / 2, (wallTop - plinthH) / 2, hz, white, 2);
@@ -218,26 +224,26 @@ export function buildBooth(s: BoothSpec) {
   plaster.box([x, (plinthH + sill) / 2, fz], X, Y, ww / 2, (sill - plinthH) / 2, t / 2, white, 2);
   plaster.box([x, (lintel + wallTop) / 2, fz], X, Y, ww / 2, (wallTop - lintel) / 2, t / 2, white, 2);
   // the inside: a warm floor and ceiling so the open window shows a room, not the sky
-  wood.box([x, plinthH + 0.01, z], X, Y, hx - t, 0.01, hz - t, [0.5, 0.36, 0.24]);
-  wood.box([x, wallTop - 0.02, z], X, Y, hx - t, 0.02, hz - t, [0.86, 0.78, 0.62]);
+  wood.box([x, plinthH + 0.01, z], X, Y, hx - t, 0.01, hz - t, [0.5, 0.36, 0.24], 1);
+  painted.box([x, wallTop - 0.02, z], X, Y, hx - t, 0.02, hz - t, [0.86, 0.78, 0.62], 1);
   // timber: corner posts, a plate under the eave, the window frame, the counter and its brackets
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) wood.box([x + sx * (hx - 0.03), (plinthH + wallTop) / 2, z + sz * (hz - 0.03)], X, Y, 0.09, (wallTop - plinthH) / 2, 0.09, timber);
-  wood.box([x, wallTop - 0.08, z + hz + 0.02], X, Y, hx + 0.02, 0.1, 0.06, timber);
-  wood.box([x, wallTop - 0.08, z - hz - 0.02], X, Y, hx + 0.02, 0.1, 0.06, timber);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) wood.box([x + sx * (hx - 0.03), (plinthH + wallTop) / 2, z + sz * (hz - 0.03)], X, Y, 0.09, (wallTop - plinthH) / 2, 0.09, timber, 1);
+  wood.box([x, wallTop - 0.08, z + hz + 0.02], X, Y, hx + 0.02, 0.1, 0.06, timber, 1);
+  wood.box([x, wallTop - 0.08, z - hz - 0.02], X, Y, hx + 0.02, 0.1, 0.06, timber, 1);
   for (const sx of [-1, 1]) {
-    wood.box([x + sx * (hx + 0.02), wallTop - 0.08, z], X, Y, 0.06, 0.1, hz + 0.02, timber);
-    wood.box([x + sx * (ww / 2 + 0.07), (sill + lintel) / 2, fz + 0.05], X, Y, 0.08, (lintel - sill) / 2 + 0.06, 0.09, timber);
+    wood.box([x + sx * (hx + 0.02), wallTop - 0.08, z], X, Y, 0.06, 0.1, hz + 0.02, timber, 1);
+    wood.box([x + sx * (ww / 2 + 0.07), (sill + lintel) / 2, fz + 0.05], X, Y, 0.08, (lintel - sill) / 2 + 0.06, 0.09, timber, 1);
   }
-  wood.box([x, lintel + 0.06, fz + 0.05], X, Y, ww / 2 + 0.15, 0.08, 0.1, timber);
-  wood.box([x, sill - 0.02, fz + 0.05], X, Y, ww / 2 + 0.15, 0.05, 0.1, timber);
+  wood.box([x, lintel + 0.06, fz + 0.05], X, Y, ww / 2 + 0.15, 0.08, 0.1, timber, 1);
+  wood.box([x, sill - 0.02, fz + 0.05], X, Y, ww / 2 + 0.15, 0.05, 0.1, timber, 1);
   // the counter: a thick plank over the sill, reaching out, on two brackets
   const counterZ = z + hz + 0.28;
   const counterTop = sill + 0.11;
-  wood.box([x, sill + 0.06, counterZ], X, Y, ww / 2 + 0.3, 0.05, 0.38, [0.55, 0.36, 0.2]);
-  for (const sx of [-1, 1]) wood.box([x + sx * (ww / 2 + 0.05), sill - 0.22, z + hz + 0.14], X, Y, 0.05, 0.26, 0.2, timber);
+  wood.box([x, sill + 0.06, counterZ], X, Y, ww / 2 + 0.3, 0.05, 0.38, [0.55, 0.36, 0.2], 1);
+  for (const sx of [-1, 1]) wood.box([x + sx * (ww / 2 + 0.05), sill - 0.22, z + hz + 0.14], X, Y, 0.05, 0.26, 0.2, timber, 1);
   // inside the window: a back shelf with jars / tickets, so the opening has depth
-  wood.box([x, 1.85, z - hz + t + 0.12], X, Y, ww / 2 - 0.1, 0.035, 0.12, timber);
-  wood.box([x, 2.2, z - hz + t + 0.12], X, Y, ww / 2 - 0.1, 0.035, 0.12, timber);
+  wood.box([x, 1.85, z - hz + t + 0.12], X, Y, ww / 2 - 0.1, 0.035, 0.12, timber, 1);
+  wood.box([x, 2.2, z - hz + t + 0.12], X, Y, ww / 2 - 0.1, 0.035, 0.12, timber, 1);
   const jar = (jx: number, jy: number, jz: number, c: V3) => {
     // a glass sweet jar: a rounded shoulder, a neck and a brass screw lid (was a 10-sided can)
     addLathe(goods, jx, jz, [[0, 0], [0.062, 0], [0.07, 0.012], [0.07, 0.17], [0.062, 0.2], [0.05, 0.212], [0.05, 0.222]], c, 1, 24, jy);
@@ -247,7 +253,7 @@ export function buildBooth(s: BoothSpec) {
     const cols: V3[] = [[0.96, 0.5, 0.6], [0.98, 0.82, 0.3], [0.5, 0.78, 0.95], [0.6, 0.85, 0.5], [0.85, 0.6, 0.95]];
     for (let i = 0; i < 7; i++) jar(x - ww / 2 + 0.25 + i * ((ww - 0.5) / 6), 1.885, z - hz + t + 0.12, cols[i % cols.length]!);
     for (let i = 0; i < 6; i++) jar(x - ww / 2 + 0.32 + i * ((ww - 0.64) / 5), 2.235, z - hz + t + 0.12, cols[(i + 2) % cols.length]!);
-    wood.box([x, counterTop + 0.035, counterZ], X, Y, ww / 2 - 0.15, 0.035, 0.085, timber, 0.65);
+    wood.box([x, counterTop + 0.035, counterZ], X, Y, ww / 2 - 0.15, 0.035, 0.085, timber, 1);
     for (let i = 0; i < 5; i++) {
       const cxp = x - ww / 2 + 0.32 + i * ((ww - 0.64) / 4);
       goods.cylinder([cxp, counterTop + 0.07, counterZ], [cxp, counterTop + 0.27, counterZ], 0.012, 0.022, 8, CREAM);
@@ -273,21 +279,27 @@ export function buildBooth(s: BoothSpec) {
     const brass: V3 = [0.82, 0.58, 0.21];
     addLathe(goods, bellX, counterZ, [[0.106, 0], [0.116, 0.009], [0.116, 0.023], [0.084, 0.031]], [0.13, 0.11, 0.09], 1, 18, counterTop);
     addLathe(goods, bellX, counterZ, [[0.08, 0.029], [0.104, 0.036], [0.101, 0.054], [0.086, 0.084], [0.061, 0.104], [0.03, 0.114], [0.012, 0.116], [0.012, 0.136], [0.03, 0.14], [0.026, 0.15], [0, 0.151]], brass, 1, 18, counterTop);
-    wood.box([x + 0.12, counterTop + 0.093, counterZ - 0.06], X, Y, 0.25, 0.093, 0.16, timber, 0.65);
-    wood.box([x + 0.12, counterTop + 0.083, counterZ + 0.104], X, Y, 0.23, 0.058, 0.009, [0.58, 0.41, 0.25], 0.65);
+    wood.box([x + 0.12, counterTop + 0.093, counterZ - 0.06], X, Y, 0.25, 0.093, 0.16, timber, 1);
+    wood.box([x + 0.12, counterTop + 0.083, counterZ + 0.104], X, Y, 0.23, 0.058, 0.009, [0.58, 0.41, 0.25], 1);
     goods.cylinder([x + 0.12, counterTop + 0.085, counterZ + 0.11], [x + 0.12, counterTop + 0.085, counterZ + 0.14], 0.012, 0.018, 8, brass, true);
   }
-  addBack(stone, wood, goods, s);
+  addBack(dressed, wood, painted, goods, s);
   addAwning(cloth, goods, x, z + hz, ww + 0.6, s.stripes);
   // a tiled hip roof with a deep overhang, a ridge cap, fascia and a finial
   const over = 0.55;
   const rise = 1.15;
   addHipRoof(roof, x, wallTop, z, hx + over, hz + over, rise, [1, 1, 1], 1.7);
   const rl = Math.max(0, hx - hz);
-  wood.box([x, wallTop + 0.04, z + hz + over], X, Y, hx + over, 0.07, 0.04, timber);
-  wood.box([x, wallTop + 0.04, z - hz - over], X, Y, hx + over, 0.07, 0.04, timber);
-  for (const sx of [-1, 1]) wood.box([x + sx * (hx + over), wallTop + 0.04, z], X, Y, 0.04, 0.07, hz + over, timber);
-  plaster.box([x, wallTop + rise + 0.05, z], X, Y, rl + 0.28, 0.08, 0.13, [0.7, 0.34, 0.28], 1);
+  wood.box([x, wallTop + 0.04, z + hz + over], X, Y, hx + over, 0.07, 0.04, timber, 1);
+  wood.box([x, wallTop + 0.04, z - hz - over], X, Y, hx + over, 0.07, 0.04, timber, 1);
+  for (const sx of [-1, 1]) wood.box([x + sx * (hx + over), wallTop + 0.04, z], X, Y, 0.04, 0.07, hz + over, timber, 1);
+  // the eaves' soffit: boarding under the overhang all round, from the wall to the fascia (the roof is one sheet: from below, its tiles
+  // showed through, lit as if they faced the sky)
+  const soffit = wallTop - 0.02;
+  for (const sz of [-1, 1]) wood.box([x, soffit, z + sz * (hz + over / 2)], X, Y, hx + over, 0.015, over / 2, timber, 1);
+  for (const sx of [-1, 1]) wood.box([x + sx * (hx + over / 2), soffit, z], X, Y, over / 2, 0.015, hz, timber, 1);
+  // the ridge: the roof's own tiles along it
+  roof.box([x, wallTop + rise + 0.05, z], X, Y, rl + 0.28, 0.08, 0.13, [1, 1, 1], 1.7);
   goods.cylinder([x, wallTop + rise + 0.1, z], [x, wallTop + rise + 0.52, z], 0.03, 0.01, 6, [0.88, 0.7, 0.28]);
   goods.cylinder([x, wallTop + rise + 0.34, z], [x, wallTop + rise + 0.46, z], 0.12, 0.0, 10, [0.88, 0.7, 0.28]);
   // a hanging lantern at each front corner
@@ -302,52 +314,78 @@ export function buildBooth(s: BoothSpec) {
     for (const [px, pz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]] as const) goods.box([lx + px * 0.072, ly, lz + pz * 0.072], X, Y, 0.008, 0.13, 0.008, [0.16, 0.16, 0.18]);
   }
   // a litter barrel and a wooden crate by the wall with goods in it (the booth's own props, inside its footprint's skirt)
-  return { stone: stone.build(), plaster: plaster.build(), roof: roof.build(), wood: wood.build(), cloth: cloth.build(), goods: goods.build(), signY: wallTop + 0.34, signZ: z + hz + over + 0.07, ww };
+  // the signboard's board, standing on the eave in front of the roof (its painted face is a plane on it, Booth)
+  const signY = wallTop + 0.34;
+  const signZ = z + hz + over + 0.07;
+  const signW = Math.min(w + 0.7, 3.1);
+  wood.box([x, signY, signZ], X, Y, signW / 2, 0.33, 0.035, [0.42, 0.28, 0.17], 1);
+  // the chalk menu's A-frame easel by the window (its slate is a plane on the board, Booth)
+  const easel = new Matrix4().compose(new Vector3(x + w / 2 + 0.55, 0, z + d / 2 + 0.45), new Quaternion().setFromEuler(new Euler(0, -0.35, 0)), new Vector3(1, 1, 1));
+  const part = (p: V3, e: [number, number, number], hs: V3, col: V3) => {
+    const m = new Matrix4().multiplyMatrices(easel, new Matrix4().compose(new Vector3(...p), new Quaternion().setFromEuler(new Euler(...e)), new Vector3(1, 1, 1)));
+    const c = new Vector3().setFromMatrixPosition(m);
+    const ax = new Vector3().setFromMatrixColumn(m, 0);
+    const ay = new Vector3().setFromMatrixColumn(m, 1);
+    wood.box([c.x, c.y, c.z], [ax.x, ax.y, ax.z], [ay.x, ay.y, ay.z], hs[0], hs[1], hs[2], col, 1);
+  };
+  part([0, 0.5, 0], [0, 0, 0], [0.275, 0.375, 0.025], [0.42, 0.28, 0.17]);
+  part([-0.2, 0.15, -0.08], [0.25, 0, 0.08], [0.02, 0.275, 0.02], timber);
+  part([0.2, 0.15, -0.08], [0.25, 0, -0.08], [0.02, 0.275, 0.02], timber);
+  worldUv(plaster, 0);
+  worldUv(dressed, 0);
+  return { stone: stone.build(), dressed: dressed.build(), plaster: plaster.build(), roof: roof.build(), wood: wood.build(), painted: painted.build(), cloth: cloth.build(), goods: goods.build(), signY, signZ, signW, ww };
 }
 
 /** A storybook park booth: stone plinth, plastered walls, a service window with a counter and goods, a striped awning, a tiled hip roof, a signboard and a chalk menu. */
 export function Booth({ all, spec }: { all: Texture[]; spec: BoothSpec }) {
+  const sets = useParkSurfaces();
   const built = useMemo(() => buildBooth(spec), [spec]);
-  const stoneMat = useMemo(() => parkMaterial(pickSet(all, "Concrete034"), 1, { vertexColors: true, color: new Color("#efe6d6"), normalScale: 0.6 }), [all]);
-  // #13 exteriors: the plaster set's mottled colour map read as grime on a new booth; its colour is the booth's own, the set gives the relief
-  const plasterMat = useMemo(() => parkMaterial(pickSet(all, "Plaster003"), 0.7, { useColor: false, vertexColors: true, color: new Color(spec.plaster), normalScale: 0.5 }), [all, spec.plaster]);
+  const mats = useMemo(() => {
+    if (sets) {
+      // the stucco in the booth's own colour (the set's near-white lifted back to it)
+      const render = renderMaterial(sets);
+      render.color.multiply(new Color(spec.plaster));
+      return { stone: ashlarMaterial(sets, 1.7), dressed: dressedMaterial(sets), render, oak: oakMaterial(sets, 1), painted: paintedMaterial(sets) };
+    }
+    // (the library's sets failed: the park's own maps, as before track 4)
+    const plaster = parkMaterial(pickSet(all, "Plaster003"), 0.35, { useColor: false, vertexColors: true, color: new Color(spec.plaster), normalScale: 0.5 });
+    const stone = parkMaterial(pickSet(all, "Concrete034"), 0.5, { vertexColors: true, color: new Color("#efe6d6"), normalScale: 0.6 });
+    const wood = parkMaterial(pickSet(all, "WoodFloor051"), 1, { vertexColors: true, normalScale: 0.8 });
+    return { stone, dressed: stone, render: plaster, oak: wood, painted: wood };
+  }, [sets, all, spec.plaster]);
   const roofMat = useMemo(() => parkMaterial(pickSet(all, "RoofingTiles013A"), 1, { color: new Color(spec.tile), normalScale: 1.1, side: DoubleSide }), [all, spec.tile]);
-  const woodMat = useMemo(() => parkMaterial(pickSet(all, "WoodFloor051"), 1, { vertexColors: true, normalScale: 0.8 }), [all]);
   const clothMat = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: DoubleSide }), []);
   const goodsMat = useMemo(() => new MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.05, side: DoubleSide }), []);
   const board = useMemo(() => boothBoardTexture(spec.title, spec.sub), [spec.title, spec.sub]);
   const boardMat = useMemo(() => new MeshStandardMaterial({ map: board, roughness: 0.6, emissive: new Color("#ffffff"), emissiveMap: board, emissiveIntensity: 0.12 }), [board]);
   const menu = useMemo(() => chalkMenuTexture(spec.kind === "snack" ? "오늘의 간식" : "이용 안내", spec.kind === "snack" ? ["솜사탕", "별 사탕", "달빛 주스"] : ["달빛 회전목마", "하늘 등불 바퀴", "별똥별 급행"]), [spec.kind]);
   const menuMat = useMemo(() => new MeshStandardMaterial({ map: menu, roughness: 0.9 }), [menu]);
+  useEffect(
+    () => () => {
+      for (const m of new Set(Object.values(mats))) m.dispose();
+      for (const g of [built.stone, built.dressed, built.plaster, built.roof, built.wood, built.painted, built.cloth, built.goods]) g.dispose();
+    },
+    [mats, built],
+  );
   const { x, z, w, d } = spec;
   return (
     <group>
-      <mesh geometry={built.stone} material={stoneMat} castShadow receiveShadow />
-      <mesh geometry={built.plaster} material={plasterMat} castShadow receiveShadow />
+      <mesh geometry={built.stone} material={mats.stone} castShadow receiveShadow />
+      <mesh geometry={built.dressed} material={mats.dressed} castShadow receiveShadow />
+      <mesh geometry={built.plaster} material={mats.render} castShadow receiveShadow />
       <mesh geometry={built.roof} material={roofMat} castShadow receiveShadow />
-      <mesh geometry={built.wood} material={woodMat} castShadow receiveShadow />
+      <mesh geometry={built.wood} material={mats.oak} castShadow receiveShadow />
+      <mesh geometry={built.painted} material={mats.painted} castShadow receiveShadow />
       <mesh geometry={built.cloth} material={clothMat} castShadow receiveShadow />
       <mesh geometry={built.goods} material={goodsMat} castShadow receiveShadow />
-      {/* the signboard, standing on the eave in front of the roof */}
-      <mesh position={[x, built.signY, built.signZ]} material={woodMat} castShadow>
-        <boxGeometry args={[Math.min(w + 0.7, 3.1), 0.66, 0.07]} />
-      </mesh>
+      {/* the signboard's painted face (its board is timber, built.wood) */}
       <mesh position={[x, built.signY, built.signZ + 0.037]} material={boardMat}>
-        <planeGeometry args={[Math.min(w + 0.7, 3.1) - 0.08, 0.58]} />
+        <planeGeometry args={[built.signW - 0.08, 0.58]} />
       </mesh>
-      {/* the chalk menu on a small easel by the window */}
+      {/* the chalk menu's slate on its easel's board (built.wood) */}
       <group position={[x + w / 2 + 0.55, 0, z + d / 2 + 0.45]} rotation={[0, -0.35, 0]}>
-        <mesh position={[0, 0.5, 0]} material={menuMat} castShadow>
-          <boxGeometry args={[0.55, 0.75, 0.05]} />
-        </mesh>
         <mesh position={[0, 0.5, 0.027]} material={menuMat}>
           <planeGeometry args={[0.5, 0.7]} />
-        </mesh>
-        <mesh position={[-0.2, 0.15, -0.08]} rotation={[0.25, 0, 0.08]} material={woodMat}>
-          <boxGeometry args={[0.04, 0.55, 0.04]} />
-        </mesh>
-        <mesh position={[0.2, 0.15, -0.08]} rotation={[0.25, 0, -0.08]} material={woodMat}>
-          <boxGeometry args={[0.04, 0.55, 0.04]} />
         </mesh>
       </group>
     </group>
