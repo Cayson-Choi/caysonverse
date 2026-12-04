@@ -40,27 +40,21 @@ export interface ParkLawn {
  * passes: never a blank ground.
  */
 export function parkLawnMaterial(maps: LawnMaps | null): ParkLawn {
-  const own: Texture[] = [];
   const m = new MeshStandardMaterial({ color: new Color(...PARK_LAWN_COLOR.day), roughness: 0.92, metalness: 0 });
   m.name = "park_lawn";
   if (maps) {
-    // clones (sharing the upload) whose repeat is the terrain's metres a tile: the census reads the real density; the shader samples
-    // by world position
-    const a = maps.albedo.clone();
-    a.repeat.set(1 / LAWN.tileM, 1 / LAWN.tileM);
-    a.needsUpdate = true;
-    own.push(a);
-    m.map = a;
+    // the lawn's own maps (shared with the village's lawns: one upload, never a clone's second; the lawn frees them when its tier
+    // changes). The shader samples by world position; the census's density (the terrain's uv is metres) rides in userData.mapRepeat
+    m.map = maps.albedo;
+    m.userData.mapRepeat = 1 / LAWN.tileM;
     if (maps.normal) {
-      const n = maps.normal.clone();
-      n.repeat.copy(a.repeat);
-      n.needsUpdate = true;
-      own.push(n);
       // the shader's normal map rides as a plain property: the shader gate uploads it ahead; three's own normal map path stays off
-      (m as MeshStandardMaterial & { lawnNormalMap?: Texture }).lawnNormalMap = n;
-      m.userData.normalMap = `${n.name}:${(n.image as { width?: number } | null)?.width ?? 0}`;
+      (m as MeshStandardMaterial & { lawnNormalMap?: Texture }).lawnNormalMap = maps.normal;
+      m.userData.normalMap = `${maps.normal.name}:${(maps.normal.image as { width?: number } | null)?.width ?? 0}`;
     }
   }
+  // the light tier (no normal map: phones) draws the light lawn (lawn.ts LAWN_LIGHT: no relief, no far grain)
+  const rich = !!maps?.normal;
   const uniforms = maps ? lawnUniformsWith(maps) : null;
   m.onBeforeCompile = (shader) => {
     if (uniforms) Object.assign(shader.uniforms, uniforms);
@@ -69,7 +63,8 @@ export function parkLawnMaterial(maps: LawnMaps | null): ParkLawn {
       .replace("#include <project_vertex>", "#include <project_vertex>\nvGvWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;");
     // the blades' relief and the slopes' side projections (by the terrain's smooth normal); not the village's swaths: the mower passes
     shader.fragmentShader =
-      "#define LAWN_NORMAL\n#define LAWN_SLOPES\n#define LAWN_NO_SHEEN\n" +
+      (rich ? "#define LAWN_NORMAL\n" : "#define LAWN_LIGHT\n") +
+      "#define LAWN_SLOPES\n#define LAWN_NO_SHEEN\n" +
       shader.fragmentShader
         .replace("#include <common>", "#include <common>\nvarying vec3 vGvWorld;")
         .replace("void main() {", `${LAWN_ALL_PARS}\nvoid main() {`)
@@ -77,15 +72,14 @@ export function parkLawnMaterial(maps: LawnMaps | null): ParkLawn {
         // the blades' tilt (world) on the view-space normal
         .replace(
           "#include <normal_fragment_maps>",
-          "#include <normal_fragment_maps>\n#ifdef USE_MAP\n  normal = normalize( ( viewMatrix * vec4( normalize( inverseTransformDirection( normal, viewMatrix ) + lawnTilt * uLawnRelief ), 0.0 ) ).xyz );\n#endif",
+          "#include <normal_fragment_maps>\n#if defined( USE_MAP ) && defined( LAWN_NORMAL )\n  normal = normalize( ( viewMatrix * vec4( normalize( inverseTransformDirection( normal, viewMatrix ) + lawnTilt * uLawnRelief ), 0.0 ) ).xyz );\n#endif",
         );
   };
-  m.customProgramCacheKey = () => (maps ? "park-lawn" : "park-lawn-plain");
+  m.customProgramCacheKey = () => (maps ? (rich ? "park-lawn" : "park-lawn-light") : "park-lawn-plain");
   return {
     material: m,
     dispose() {
       m.dispose();
-      for (const t of own) t.dispose();
     },
   };
 }

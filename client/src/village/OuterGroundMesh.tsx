@@ -3,7 +3,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { Color, DoubleSide, Mesh, MeshBasicMaterial, type Material, type Texture } from "three";
 import { useLakeStore } from "../lake/lakeStore";
 import { dayNight } from "./dayNightDriver";
-import { LAWN_ALL_PARS, bindLawnMaterial, bindLawnUniforms, lawnFallbackOf } from "./lawn";
+import { LAWN_ALL_PARS, bindLawnMaterial, bindLawnUniforms, lawnFallbackOf, lawnIsLight, lawnKey } from "./lawn";
 import { GROUND_GRADE } from "./villageModelPrep";
 import type { VillageNodes } from "./villageModelPrep";
 import { cutFarBackdrop, mountainLandTint } from "./mountains";
@@ -46,12 +46,13 @@ export function OuterGround({ nodes }: { nodes: VillageNodes }) {
       shader.vertexShader = shader.vertexShader
         .replace("#include <common>", "#include <common>\nvarying vec3 vOgWorld;")
         .replace("#include <project_vertex>", "#include <project_vertex>\nvOgWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;");
-      shader.fragmentShader = shader.fragmentShader
+      // the light tier's lawn on the phone's quality, as the village's (lawn.ts LAWN_LIGHT: the two meet at the village's edge)
+      shader.fragmentShader = (lawnIsLight() ? "#define LAWN_LIGHT\n" : "") + shader.fragmentShader
         .replace("#include <common>", "#include <common>\nvarying vec3 vOgWorld;")
         .replace("void main() {", `${LAWN_ALL_PARS}\nvoid main() {`)
         .replace("#include <map_fragment>", "#ifdef USE_MAP\n  lawnSample( vOgWorld, vec3( 0.0, 1.0, 0.0 ) );\n  diffuseColor.rgb *= lawnAlb;\n#endif");
     };
-    material.customProgramCacheKey = () => "village-outer-ground";
+    material.customProgramCacheKey = () => `village-outer-ground${lawnKey()}`;
     const mesh = new Mesh(ground.geometry, material);
     mesh.name = "village_outer_ground";
     mesh.frustumCulled = false;

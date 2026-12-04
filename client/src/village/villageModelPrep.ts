@@ -1,7 +1,7 @@
 import { versionedUrl } from "./modelUrl";
 import { SETTS_MATERIALS, SETTS_RELIEF, fixSettsUv } from "./settsRelief";
 import { GRASS_MATERIALS, GROUND_SMOOTH_MATERIAL, GROUND_GRAIN_MATERIALS, GROUND_LAWN_PARS, GROUND_PARS, groundGrainTexture, groundMapFragment, lawnMapFragment } from "./groundDetail";
-import { LAWN, LAWN_DEFINES, bindLawnMaterial, bindLawnUniforms, unbindLawnMaterial } from "./lawn";
+import { LAWN, bindLawnMaterial, bindLawnUniforms, isLawnMap, lawnDefines, lawnKey, setLawnLight, unbindLawnMaterial } from "./lawn";
 import { withGroundNormals } from "./groundNormals";
 import {
   Box3,
@@ -316,7 +316,8 @@ export function configureModelTextureFiltering(root: Object3D, maxAnisotropy = 1
         const texture = (m as unknown as Record<string, Texture | null | undefined>)[key];
         if (!texture || seen.has(texture)) continue;
         seen.add(texture);
-        if (texture.anisotropy >= anisotropy) continue;
+        // the lawn's own maps (lawn.ts) keep their tier's filtering: raising it on the shared upload would upload them again
+        if (isLawnMap(texture) || texture.anisotropy >= anisotropy) continue;
         texture.anisotropy = anisotropy;
         texture.needsUpdate = true;
         changed++;
@@ -342,6 +343,8 @@ export function capModelTextures(
         const t = (m as unknown as Record<string, Texture | null | undefined>)[key];
         if (!t || seen.has(t)) continue;
         seen.add(t);
+        // the lawn's own maps are sized by their tier already (lawn.ts)
+        if (isLawnMap(t)) continue;
         if (capTextureSize(t, max, makeCanvas, isUploaded)) n++;
       }
     }
@@ -490,7 +493,7 @@ export function liftMaterial(
     const geoNormal = vary && (!own || !!own.geoNormal);
     patchSunShadows(shader, geoNormal);
     // another model's own bake (release 2: the lake, the waterfall): its baked sun stays, the live shadows only shade it
-    shader.fragmentShader = (own?.foreignBake ? "#define SS_FOREIGN_BAKE\n" : "") + (geoNormal ? "#define SS_GEO_NORMAL\n" : "") + (vary ? LAWN_DEFINES : "") + shader.fragmentShader
+    shader.fragmentShader = (own?.foreignBake ? "#define SS_FOREIGN_BAKE\n" : "") + (geoNormal ? "#define SS_GEO_NORMAL\n" : "") + (vary ? lawnDefines() : "") + shader.fragmentShader
       .replace("void main() {", foliage ? LIFT_PARS.replace("void main() {", NEAR_FADE_PARS) : LIFT_PARS)
       .replace(LIGHTMAP_TEXEL_FROM, lightmapTexelTo(vary, vary && !!own))
       .replace("void main() {", ground ? (vary ? GROUND_LAWN_PARS : GROUND_PARS) : "void main() {")
@@ -500,7 +503,7 @@ export function liftMaterial(
       .replace("void main() {", `${SS_FRAGMENT_PARS}${SS_DAY_FUNCTION}void main() {\n${SS_MAIN_TOP}`);
   };
   material.customProgramCacheKey = () =>
-    (foliage ? "village-light-foliage" : setts ? "village-light-setts" : ground ? (catmull ? "village-light-ground-smooth" : vary ? "village-light-ground-grass" : "village-light-ground") : "village-light") + (own ? `-${own.key}` : "");
+    (foliage ? "village-light-foliage" : setts ? "village-light-setts" : ground ? (catmull ? "village-light-ground-smooth" : vary ? "village-light-ground-grass" : "village-light-ground") : "village-light") + (vary ? lawnKey() : "") + (own ? `-${own.key}` : "");
   material.needsUpdate = true;
 }
 
@@ -922,6 +925,8 @@ export function prepareVillage(
   options: VillageOptions = {},
 ): VillageNodes {
   const root = source.clone(true);
+  // the lawns compile the light tier's lawn on the phone's quality (lawn.ts LAWN_LIGHT: its relief and far grain cost a phone's GPU)
+  setLawnLight(tier === "low");
   configureLightmap(lightmap);
   lightmap.anisotropy = Math.max(lightmap.anisotropy, Math.min(16, Math.max(1, Math.floor(maxAnisotropy))));
   lightmap.needsUpdate = true;

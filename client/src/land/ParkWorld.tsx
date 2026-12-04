@@ -61,7 +61,7 @@ import { buildFountainStone, createStoneFountainWater } from "../village/fountai
 import { STAR_FOUNTAIN, STAR_SPOUTS } from "../village/fountain/fountainDesigns";
 import { LAMP_GLOBE, flagstoneRing, victorianLampGeometry } from "../village/lots/gateDress";
 import { getPbrSet, pbrTextures, pbrTierFor } from "../village/pbr/pbrLibrary";
-import { loadLawnMaps } from "../village/lawn";
+import { loadLawnMaps, retryFailedLawnMaps } from "../village/lawn";
 import { PARK_LAWN_COLOR, parkLawnMaterial } from "./parkLawn";
 import { ParkVillageView } from "./ParkVillageView";
 import { ParkGateLot } from "./ParkGateLot";
@@ -144,11 +144,14 @@ function brassInlay(r0: number, r1: number): BufferGeometry {
 
 function Ground({ all, tier }: { all: Texture[]; tier: VillageTier }) {
   // the village's lawn (lawn.ts, parkLawn.ts): its maps are in already when the park is entered from the village (the promise is
-  // settled: no suspense); otherwise the park waits for them with its other files
+  // settled: no suspense); otherwise the park waits for them with its other files. A failed load stays settled (null: the plain green
+  // lawn) for the visit, never fetched again on each render; the visit's end lets the next one try again.
   const gl = useThree((s) => s.gl);
-  const maps = use(loadLawnMaps(gl, pbrTierFor(tier)));
+  const lawnTier = pbrTierFor(tier);
+  const maps = use(loadLawnMaps(gl, lawnTier));
   const lawn = useMemo(() => parkLawnMaterial(maps), [maps]);
   useEffect(() => () => lawn.dispose(), [lawn]);
+  useEffect(() => () => retryFailedLawnMaps(lawnTier), [lawnTier]);
   const grass = lawn.material;
   // the sunny lime lawn cools to a dark moonlit green with the night (the village's lawns do the same: GROUND_GRADE_NIGHT)
   useFrame(() => {

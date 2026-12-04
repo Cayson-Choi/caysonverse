@@ -94,8 +94,15 @@ export function groundNormals(g: BufferGeometry, smoothing = 0): Float32Array {
 }
 
 /**
+ * The welded normals made for a source geometry, by smoothing (review 2026-12-04: every prepareVillage welded the village's lawn cells again,
+ * a quality switch or each return from the hall). The source geometries are the loader's, never edited; they go with their model.
+ */
+const madeNormals = new WeakMap<BufferGeometry, Map<number, BufferAttribute>>();
+
+/**
  * A copy of a ground mesh's geometry (attributes shared) with `groundNormals` as its normal: the source model stays as loaded. Disposing the
- * copy frees the shared buffers' GPU side too; three uploads them again if the source is ever drawn.
+ * copy frees the shared buffers' GPU side too; three uploads them again if the source is ever drawn. The normal is made once per source and
+ * smoothing and shared by every copy (as the other attributes are).
  */
 export function withGroundNormals(g: BufferGeometry, smoothing = 0): BufferGeometry {
   const copy = new BufferGeometry();
@@ -106,6 +113,13 @@ export function withGroundNormals(g: BufferGeometry, smoothing = 0): BufferGeome
   copy.boundingBox = g.boundingBox?.clone() ?? null;
   copy.boundingSphere = g.boundingSphere?.clone() ?? null;
   copy.userData = { ...g.userData };
-  copy.setAttribute("normal", new BufferAttribute(groundNormals(g, smoothing), 3));
+  let bySmoothing = madeNormals.get(g);
+  if (!bySmoothing) madeNormals.set(g, (bySmoothing = new Map()));
+  let normal = bySmoothing.get(smoothing);
+  if (!normal) {
+    normal = new BufferAttribute(groundNormals(g, smoothing), 3);
+    bySmoothing.set(smoothing, normal);
+  }
+  copy.setAttribute("normal", normal);
   return copy;
 }

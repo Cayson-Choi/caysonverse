@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MeshBasicMaterial, NoColorSpace, RepeatWrapping, SRGBColorSpace, Texture, type WebGLRenderer } from "three";
 
 const loaded: string[] = [];
+/** Files whose load fails (a part of their url). */
+const failing: string[] = [];
 vi.mock("./pbr/pbrLibrary", async (orig) => {
   const real = await orig<typeof import("./pbr/pbrLibrary")>();
   return {
@@ -9,6 +11,7 @@ vi.mock("./pbr/pbrLibrary", async (orig) => {
     getPbrKtx2Loader: () => ({
       loadAsync: async (url: string) => {
         loaded.push(url);
+        if (failing.some((f) => url.includes(f))) throw new Error(`404 (test): ${url}`);
         const t = new Texture();
         t.image = { width: url.includes("/2k/") ? 2048 : 1024, height: 1024 };
         return t;
@@ -19,15 +22,21 @@ vi.mock("./pbr/pbrLibrary", async (orig) => {
 
 const {
   LAWN,
+  LAWN_DEFINES,
   LAWN_FLAT_NORMAL,
+  LAWN_LIGHT_DEFINES,
   LAWN_PARS,
   _activateLawnForTests: activate,
   bindLawnMaterial,
+  lawnDefines,
   lawnFallbackOf,
+  lawnIsLight,
+  lawnKey,
   lawnState,
   lawnUniforms,
   lawnUniformsWith,
   loadLawnMaps,
+  setLawnLight,
   unbindLawnMaterial,
 } = await import("./lawn");
 
@@ -65,18 +74,22 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     m.dispose();
   });
 
-  it("with the maps in, every lawn shows clones of the scan (its real size a tile), graded and with relief; back to its own without them", () => {
+  it("with the maps in, every lawn wears the scan's own maps (one upload, never a clone's), graded and with relief; back to its own without them", () => {
     const m = lawn();
     const own = m.map!;
     bindLawnMaterial(m, LAWN.fallbackTileM);
     const mm = maps();
+    const versions = [mm.albedo.version, mm.albedo.source.version, mm.normal.version];
     activate(mm);
     expect(lawnState().active).toBe(true);
-    expect(m.map).not.toBe(own);
-    expect(m.map!.source).toBe(mm.albedo.source); // a clone: the one upload is shared
-    expect(m.map!.repeat.x).toBeCloseTo(LAWN.fallbackTileM / LAWN.tileM, 9);
+    // review 2026-12-04: a clone a material bumped the shared picture's version (the 2K albedo uploaded again at every dress)
+    expect(m.map).toBe(mm.albedo);
+    expect([mm.albedo.version, mm.albedo.source.version, mm.normal.version]).toEqual(versions);
+    // the census's density (the scan's real size on the mesh's uv) rides beside it; the shared map's own repeat is untouched
+    expect(m.userData.mapRepeat).toBeCloseTo(LAWN.fallbackTileM / LAWN.tileM, 9);
+    expect(mm.albedo.repeat.x).toBe(1);
     const n = (m as unknown as { lawnNormalMap: Texture }).lawnNormalMap;
-    expect(n.source).toBe(mm.normal.source);
+    expect(n).toBe(mm.normal);
     expect(m.userData.normalMap).toBe("lawn_normal:1024");
     expect(lawnUniforms.uLawnNormal.value).toBe(mm.normal);
     expect(lawnUniforms.uLawnTile.value).toBe(LAWN.tileM);
@@ -84,30 +97,32 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     expect(lawnUniforms.uLawnGain.value.toArray()).toEqual([...LAWN.gain]);
     expect(lawnUniforms.uLawnSheen.value).toBe(LAWN.sheen);
     expect(lawnUniforms.uLawnFar.value).toBe(LAWN.far);
-    // switching back frees the clones and gives the material its own texture back
-    const clone = m.map!;
+    // switching back gives the material its own texture back; the lawn's maps stay (shared: their tier frees them)
     const freed = vi.fn();
-    clone.addEventListener("dispose", freed);
+    mm.albedo.addEventListener("dispose", freed);
+    mm.normal.addEventListener("dispose", freed);
     activate(null);
     expect(m.map).toBe(own);
-    expect(freed).toHaveBeenCalledTimes(1);
+    expect(m.userData.mapRepeat).toBeUndefined();
+    expect(freed).not.toHaveBeenCalled();
     expect(lawnUniforms.uLawnSheen.value).toBe(0);
     expect(lawnUniforms.uLawnFar.value).toBe(0);
     m.dispose();
   });
 
-  it("a disposed lawn is forgotten with its clones, never its own texture (the model's owner frees that)", () => {
+  it("a disposed lawn is forgotten; it frees no texture (the lawn's maps are shared, its own is the model owner's)", () => {
     const m = lawn();
     const own = m.map!;
     bindLawnMaterial(m, 1);
-    activate(maps());
+    const mm = maps();
+    activate(mm);
     const before = lawnState().bound;
     const seen: string[] = [];
-    m.map!.addEventListener("dispose", () => seen.push("albedo clone"));
-    (m as unknown as { lawnNormalMap: Texture }).lawnNormalMap.addEventListener("dispose", () => seen.push("normal clone"));
+    mm.albedo.addEventListener("dispose", () => seen.push("albedo"));
+    mm.normal.addEventListener("dispose", () => seen.push("normal"));
     own.addEventListener("dispose", () => seen.push("own"));
     m.dispose();
-    expect(seen.sort()).toEqual(["albedo clone", "normal clone"]);
+    expect(seen).toEqual([]);
     expect(lawnState().bound).toBe(before - 1);
   });
 
@@ -130,10 +145,12 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
   it("the outer ground can take another material's texture as its fallback, and no relief", () => {
     const village = lawn();
     bindLawnMaterial(village, LAWN.fallbackTileM);
-    activate(maps());
+    const mm = maps();
+    activate(mm);
     const outer = new MeshBasicMaterial();
     bindLawnMaterial(outer, 1, lawnFallbackOf(village), false);
-    expect(outer.map!.repeat.x).toBeCloseTo(1 / LAWN.tileM, 9);
+    expect(outer.map).toBe(mm.albedo);
+    expect(outer.userData.mapRepeat).toBeCloseTo(1 / LAWN.tileM, 9);
     // unlit: no relief, so no normal map on it (the census reads none)
     expect((outer as unknown as { lawnNormalMap: Texture }).lawnNormalMap).toBe(LAWN_FLAT_NORMAL);
     expect(outer.userData.normalMap).toBeNull();
@@ -179,13 +196,135 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     const m = lawn();
     bindLawnMaterial(m, LAWN.fallbackTileM);
     activate(got);
-    expect(m.map!.source).toBe(got!.albedo.source);
+    expect(m.map).toBe(got!.albedo);
     expect((m as unknown as { lawnNormalMap: Texture }).lawnNormalMap).toBe(LAWN_FLAT_NORMAL);
     expect(m.userData.normalMap).toBeNull();
     expect(lawnUniforms.uLawnNormal.value).toBe(LAWN_FLAT_NORMAL);
     expect(lawnUniforms.uLawnRelief.value).toBe(0);
     expect(lawnUniforms.uLawnTile.value).toBe(LAWN.tileM);
     m.dispose();
+  });
+
+  it("a failed load stays settled to null for the visit (one fetch, not one a render: the park never suspends again and again); tried again outside a render", async () => {
+    // a fresh module: the tiers' loads above are cached
+    vi.resetModules();
+    const L = await import("./lawn");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    loaded.length = 0;
+    failing.push("/1k/grass_albedo");
+    const count = () => loaded.filter((u) => u.includes("/1k/grass_albedo")).length;
+    const p = L.loadLawnMaps(gl, "1k") as Promise<unknown> & { status?: string; value?: unknown };
+    expect(await p).toBeNull();
+    await Promise.resolve();
+    // settled: React's use() reads null at once (the plain lawn), no suspense
+    expect(p.status).toBe("fulfilled");
+    expect(p.value).toBeNull();
+    // a render asking again gets the very same promise, no new fetch
+    for (let i = 0; i < 5; i++) expect(L.loadLawnMaps(gl, "1k")).toBe(p);
+    expect(count()).toBe(1);
+    // the visit's end (ParkWorld's unmount) or the village's ensureLawn lets the next ask try again
+    failing.length = 0;
+    L.retryFailedLawnMaps("1k");
+    const q = L.loadLawnMaps(gl, "1k");
+    expect(q).not.toBe(p);
+    expect((await q)!.albedo).toBeInstanceOf(Texture);
+    expect(count()).toBe(2);
+    // a load that worked is never forgotten
+    L.retryFailedLawnMaps("1k");
+    expect(L.loadLawnMaps(gl, "1k")).toBe(q);
+    // nor one still on its way
+    failing.push("/2k/grass_albedo");
+    const r = L.loadLawnMaps(gl, "2k");
+    L.retryFailedLawnMaps("2k");
+    expect(L.loadLawnMaps(gl, "2k")).toBe(r);
+    expect(await r).toBeNull();
+    failing.length = 0;
+    // the village's ensureLawn retries a failed tier itself (outside a render) and puts the maps on
+    const m = new MeshBasicMaterial({ map: new Texture() });
+    L.bindLawnMaterial(m, LAWN.fallbackTileM);
+    const got = await L.ensureLawn(gl, "2k");
+    expect(got).not.toBeNull();
+    expect(m.map).toBe(got!.albedo);
+    L._activateLawnForTests(null);
+    m.dispose();
+    warn.mockRestore();
+  });
+
+  it("a quality switch frees the old tier's maps once the new tier's are on every lawn; a switch back loads them again", async () => {
+    vi.resetModules();
+    const L = await import("./lawn");
+    const rich = (await L.loadLawnMaps(gl, "2k"))!;
+    const m = new MeshBasicMaterial({ map: new Texture() });
+    L.bindLawnMaterial(m, LAWN.fallbackTileM);
+    L._activateLawnForTests(rich);
+    const freed: string[] = [];
+    rich.albedo.addEventListener("dispose", () => freed.push("2k albedo"));
+    rich.normal!.addEventListener("dispose", () => freed.push("2k normal"));
+    const lite = (await L.loadLawnMaps(gl, "1k"))!;
+    lite.albedo.addEventListener("dispose", () => freed.push("1k albedo"));
+    // loaded is not yet worn: nothing freed
+    expect(freed).toEqual([]);
+    L._activateLawnForTests(lite);
+    expect(m.map).toBe(lite.albedo);
+    expect(freed.sort()).toEqual(["2k albedo", "2k normal"]);
+    // the caches let go of them: the rich tier's files are fetched again on a switch back
+    loaded.length = 0;
+    const again = (await L.loadLawnMaps(gl, "2k"))!;
+    expect(again).not.toBe(rich);
+    expect(loaded.some((u) => u.includes("/2k/grass_albedo"))).toBe(true);
+    expect(loaded.some((u) => u.includes("grass_normal"))).toBe(true);
+    L._activateLawnForTests(again);
+    expect(m.map).toBe(again.albedo);
+    expect(freed).toContain("1k albedo");
+    // the same maps again (an idempotent switch) free nothing
+    freed.length = 0;
+    L._activateLawnForTests(again);
+    L._activateLawnForTests(null);
+    expect(freed).toEqual([]);
+    m.dispose();
+  });
+
+  it("the light tier's lawn (phones): its own defines and program key; a switch recompiles every bound lawn, once", () => {
+    const m = lawn();
+    bindLawnMaterial(m, LAWN.fallbackTileM);
+    setLawnLight(false);
+    expect(lawnIsLight()).toBe(false);
+    expect(lawnDefines()).toBe(LAWN_DEFINES);
+    expect(lawnKey()).toBe("");
+    const v = m.version;
+    setLawnLight(true);
+    expect(lawnIsLight()).toBe(true);
+    expect(lawnDefines()).toBe(LAWN_LIGHT_DEFINES);
+    expect(lawnDefines()).toContain("#define LAWN_LIGHT");
+    expect(lawnDefines()).toContain("#define LAWN_SLOPES"); // the slopes keep their side projections
+    expect(lawnDefines()).not.toContain("LAWN_NORMAL");
+    expect(lawnKey()).toBe("-light");
+    expect(m.version).toBeGreaterThan(v);
+    const v2 = m.version;
+    setLawnLight(true);
+    expect(m.version).toBe(v2);
+    setLawnLight(false);
+    expect(m.version).toBeGreaterThan(v2);
+    m.dispose();
+    // the shader's light path: no far grain, the broad stands from one octave, no warm / cool drift
+    const surface = LAWN_PARS.slice(LAWN_PARS.indexOf("void lawnSurface("), LAWN_PARS.indexOf("void lawnSample("));
+    expect(surface.indexOf("#ifndef LAWN_LIGHT")).toBeLessThan(surface.indexOf("lawnPlaneA("));
+    const vary = LAWN_PARS.slice(LAWN_PARS.indexOf("vec3 lawnVary("), LAWN_PARS.indexOf("void lawnSurface("));
+    expect(vary).toContain("#ifdef LAWN_LIGHT\n  // the light tier");
+    expect(vary).toContain("float m = ( gvNoise( q * 0.011 ) - 0.5 ) * 0.75 * k;");
+    expect(vary).toContain("float h = 0.0;");
+    // the variation once a pixel on the light tier (the slopes' side projections share it), after the projections are blended
+    expect(surface).toContain("#ifndef LAWN_LIGHT\n  a *= lawnVary( q, fp, k );\n#endif");
+    const sample = LAWN_PARS.slice(LAWN_PARS.indexOf("void lawnSample("));
+    expect(sample).toContain("#ifdef LAWN_LIGHT\n  // the light tier reads the variation once");
+    expect(sample.indexOf("a *= lawnVary( w.xz, fp, kt );")).toBeGreaterThan(sample.indexOf("g = mix( sg, g, top );"));
+    expect(sample.indexOf("a *= lawnVary( w.xz, fp, kt );")).toBeLessThan(sample.indexOf("lawnGrain = g;"));
+    // the mown stripes' borders on one wander (the light tier), two on the rich
+    expect(sample).toContain("float wob = 1.2 * gvNoise( w.xz * 0.06 );");
+    expect(sample).toContain("* 1.96 + 2.0 - wob ) ) * 2.0 - 1.0;");
+    // the tufts' and the sheen's noise only where they show
+    expect(vary).toContain("if ( fp < 0.35 ) {");
+    expect(LAWN_PARS).toContain("if ( sk * uLawnSheen > 0.0 ) {");
   });
 
   it("the shader: world-position taps with explicit gradients, variants with a quarter turn, the scan's mean tilt taken off, centred tints", () => {
@@ -230,7 +369,9 @@ describe("lawn: one real lawn scan for the village, the lake, the outer ground a
     // the mown swaths' sheen: on flat ground, faded by the footprint, off where a material says LAWN_NO_SHEEN (the park's own passes)
     const sheen = LAWN_PARS.slice(LAWN_PARS.indexOf("#ifndef LAWN_NO_SHEEN"));
     expect(sheen).toContain("lawnAlb *= 1.0 + uLawnSheen * sh * sk * vec3( 1.0, 0.92, 0.7 );");
-    expect(sheen.indexOf("uLawnSheen * sh")).toBeLessThan(sheen.indexOf("#endif"));
+    // (inside the LAWN_NO_SHEEN block: its end is the last #endif before the tilt is handed out)
+    expect(sheen.indexOf("uLawnSheen * sh")).toBeLessThan(sheen.indexOf("#endif\n  lawnTilt = tilt;"));
+    expect(sheen.indexOf("#endif\n  lawnTilt = tilt;")).toBeGreaterThan(0);
     expect(sheen).toContain("smoothstep( 0.95, 0.99, abs( ng.y ) ) * ( 1.0 - smoothstep( 0.3, 0.7, fp ) ) * ( 1.0 - 0.7 * smoothstep( 0.3, 0.8, ve.y ) )");
     expect(sheen).toContain("sk *= 0.3 + 0.7 * smoothstep( 0.3, 0.7, gvNoise( w.xz * 0.014 + 4.4 ) );");
     expect(LAWN.sheen).toBeGreaterThan(0);

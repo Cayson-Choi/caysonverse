@@ -102,5 +102,16 @@ describe("groundNormals: smooth normals for a ground mesh", () => {
     expect(g.getAttribute("normal")).toBe(own);
     expect(c.getAttribute("normal")).not.toBe(own);
     expect(Array.from(c.getAttribute("normal").array)).toEqual(Array.from(groundNormals(g, 1)));
+    // made once per source and smoothing (review 2026-12-04: each prepareVillage welded the lawns again): the next copy shares it
+    const again = withGroundNormals(g, 1);
+    expect(again).not.toBe(c);
+    expect(again.getAttribute("normal")).toBe(c.getAttribute("normal"));
+    expect(again.getAttribute("position")).toBe(g.getAttribute("position"));
+    const other = withGroundNormals(g, 0);
+    expect(other.getAttribute("normal")).not.toBe(c.getAttribute("normal"));
+    expect(Array.from(other.getAttribute("normal").array)).toEqual(Array.from(groundNormals(g, 0)));
+    // another source makes its own
+    const g2 = ridge();
+    expect(withGroundNormals(g2, 1).getAttribute("normal")).not.toBe(c.getAttribute("normal"));
   });
 });

@@ -416,7 +416,8 @@ describe("prepareVillage: the model dressed for the game", () => {
     const ground = compileOf(f.mats.LM_grass);
     expect(ground.uniforms).not.toHaveProperty("uVillageNearFade");
     expect(ground.fragmentShader).not.toContain("discard");
-    expect(f.mats.LM_grass.customProgramCacheKey()).toBe("village-light-ground-grass");
+    // (the light tier's lawn: lawn.ts LAWN_LIGHT)
+    expect(f.mats.LM_grass.customProgramCacheKey()).toBe("village-light-ground-grass-light");
     expect(f.mats.LM_grass.userData[NEAR_FADE_KEY]).toBeUndefined();
     expect(FOLIAGE_NEAR_FADE[0]).toBeGreaterThan(VILLAGE_CAMERA_PLANES.near);
   });
@@ -1039,7 +1040,7 @@ describe("the shader patches against three's own MeshBasicMaterial shader (T7 re
 
   it("the lawns (lawn.ts): the scan by world position; the village's by the terrain's smooth normal, the lake's (no normals) by the facet's", () => {
     const f = fixture();
-    prepareVillage(f.root, new Texture(), "low", "neutral", new Texture());
+    prepareVillage(f.root, new Texture(), "high", "neutral", new Texture());
     const shader = { uniforms: {} as Record<string, unknown>, fragmentShader: BASIC, vertexShader: ShaderLib.basic.vertexShader };
     f.mats.LM_grass.onBeforeCompile(shader as never, null as never);
     const fs = shader.fragmentShader;
@@ -1081,6 +1082,22 @@ describe("the shader patches against three's own MeshBasicMaterial shader (T7 re
     expect(count(ls2.vertexShader, "#define SS_GEO_NORMAL")).toBe(1);
     expect(count(ls2.fragmentShader, "#define SS_GEO_NORMAL")).toBe(1);
     expect(count(ls2.fragmentShader, "#define SS_FOREIGN_BAKE")).toBe(1);
+    expect(count(fs, "#define LAWN_LIGHT")).toBe(0);
+    // the light (phone) tier: the light lawn (lawn.ts LAWN_LIGHT: no relief, no far grain; review 2026-12-04, the phone's GPU), its own
+    // program; the lake's lawn with it
+    const g = fixture();
+    prepareVillage(g.root, new Texture(), "low", "neutral", new Texture());
+    const low = { uniforms: {} as Record<string, unknown>, fragmentShader: BASIC, vertexShader: ShaderLib.basic.vertexShader };
+    g.mats.LM_grass.onBeforeCompile(low as never, null as never);
+    expect(count(low.fragmentShader, "#define LAWN_LIGHT")).toBe(1);
+    expect(count(low.fragmentShader, "#define LAWN_SLOPES")).toBe(1);
+    expect(low.fragmentShader).not.toContain("#define LAWN_NORMAL");
+    expect(count(low.fragmentShader, "lawnSample( vSsWorld, ssDayN );")).toBe(1);
+    expect(g.mats.LM_grass.customProgramCacheKey()).toBe("village-light-ground-grass-light");
+    expect(lake.customProgramCacheKey()).toBe("village-light-ground-grass-light-lake");
+    // and back on the rich tier
+    prepareVillage(fixture().root, new Texture(), "high");
+    expect(lake.customProgramCacheKey()).toBe("village-light-ground-grass-lake");
   });
 
   it("the windows' and lamps' glow lands after the texture is read", () => {

@@ -71,7 +71,8 @@ export function bindLawnUniforms(uniforms: Record<string, { value: unknown }>): 
 
 /**
  * The lawn's GLSL (before main). Needs `map` (the lawn albedo, sRGB-decoded) and GRASS_VARIATION_PARS' `gvNoise`. Defines:
- * `LAWN_NORMAL` reads the normal map; `LAWN_SLOPES` adds the vertical projection on steep ground.
+ * `LAWN_NORMAL` reads the normal map; `LAWN_SLOPES` adds the vertical projection on steep ground; `LAWN_LIGHT` is the light tier's
+ * (phones: no far grain, the broad tints from fewer noise taps and read once a pixel; see lawnDefines).
  * After `lawnSample( worldPos, geometricNormal )`: `lawnAlb` (linear albedo, graded) and `lawnTilt` (the blades' tilt of the normal in
  * world space, unscaled: add `lawnTilt * uLawnRelief` to the geometric normal and normalise).
  */
@@ -159,12 +160,23 @@ void lawnPlaneA( vec2 uv, vec2 gx, vec2 gy, out vec3 a ) {
 // graded green). A slope reads it on its side projections (lawnSample), so no stand is stretched into a streak down a hill, with the broad
 // stands (m, p, h) weakened by k there (LAWN.slopeVary): seen across a hill a stand reads as a band.
 vec3 lawnVary( vec2 q, float fp, float k ) {
+#ifdef LAWN_LIGHT
+  // the light tier: the stands from one octave (its spread matched to the two's), no warm / cool drift
+  float m = ( gvNoise( q * 0.011 ) - 0.5 ) * 0.75 * k;
+  float h = 0.0;
+#else
   float m = ( gvNoise( q * 0.011 ) * 0.6 + gvNoise( q * 0.043 + 9.0 ) * 0.4 - 0.5 ) * k;
-  float p = ( gvNoise( q * 0.14 + 5.1 ) - 0.5 ) * k;
   float h = ( gvNoise( q * 0.07 + 1.9 ) - 0.5 ) * k;
+#endif
+  float p = ( gvNoise( q * 0.14 + 5.1 ) - 0.5 ) * k;
   float c = gvNoise( q * 0.31 + 2.3 ) - 0.5;
-  vec2 tq = mat2( 0.8, 0.6, - 0.6, 0.8 ) * q;
-  float t = ( gvNoise( tq * 0.83 + 7.3 ) - 0.5 ) * 0.4 * ( 1.0 - smoothstep( 0.12, 0.35, fp ) ) + ( gvNoise( tq * 2.2 + 3.9 ) - 0.5 ) * 0.6 * ( 1.0 - smoothstep( 0.05, 0.14, fp ) );
+  // the tufts only where a pixel is small enough to show them (both faded out by 0.35 m: the far lawn skips their taps)
+  float t = 0.0;
+  if ( fp < 0.35 ) {
+    vec2 tq = mat2( 0.8, 0.6, - 0.6, 0.8 ) * q;
+    t = ( gvNoise( tq * 0.83 + 7.3 ) - 0.5 ) * 0.4 * ( 1.0 - smoothstep( 0.12, 0.35, fp ) );
+    if ( fp < 0.14 ) t += ( gvNoise( tq * 2.2 + 3.9 ) - 0.5 ) * 0.6 * ( 1.0 - smoothstep( 0.05, 0.14, fp ) );
+  }
   return ( 1.0 + m * vec3( 0.75, 0.62, 0.7 ) ) * ( 1.0 + p * vec3( 0.8, 0.6, 0.3 ) ) * ( 1.0 + h * vec3( 0.36, 0.1, - 0.4 ) ) * ( 1.0 + 0.3 * c ) * ( 1.0 + t * vec3( 0.42, 0.34, 0.2 ) );
 }
 // One projection of the lawn (q: metres along it, gx / gy: its screen gradients, off: its tile offset): the scan's albedo and tilt, the
@@ -176,6 +188,7 @@ void lawnSurface( vec2 q, vec2 gx, vec2 gy, float off, float k, out vec3 a, out 
   float s = 1.0 / uLawnTile;
   lawnPlane( q * s + off, gx * s, gy * s, a, n );
   float fp = max( length( gx ), length( gy ) );
+#ifndef LAWN_LIGHT
   float wf = smoothstep( 0.025, 0.06, fp ) * uLawnFar;
   if ( wf > 0.001 ) {
     const float fs = ${(1 / LAWN.farScale).toFixed(4)};
@@ -183,9 +196,12 @@ void lawnSurface( vec2 q, vec2 gx, vec2 gy, float off, float k, out vec3 a, out 
     lawnPlaneA( q * ( s * fs ) + off + 0.23, gx * ( s * fs ), gy * ( s * fs ), af );
     a *= mix( vec3( 1.0 ), af / max( lawnMean, vec3( 0.02 ) ), wf );
   }
+#endif
   const vec3 luma = vec3( 0.2126, 0.7152, 0.0722 );
   g = dot( a, luma ) / max( dot( lawnMean, luma ), 0.02 );
+#ifndef LAWN_LIGHT
   a *= lawnVary( q, fp, k );
+#endif
 }
 void lawnSample( vec3 w, vec3 ng ) {
   vec3 dwx = dFdx( w );
@@ -242,6 +258,11 @@ void lawnSample( vec3 w, vec3 ng ) {
     g = mix( sg, g, top );
   }
 #endif
+#ifdef LAWN_LIGHT
+  // the light tier reads the variation once, on the ground's own plane (a slope's side projections share it: up to three a pixel cost a
+  // phone's GPU most of the lawn's time on the west hill; the broad stands are weakened there anyway, the tufts are small)
+  a *= lawnVary( w.xz, fp, kt );
+#endif
   lawnGrain = g;
   lawnAlb = a * uLawnGain;
 #ifndef LAWN_NO_SHEEN
@@ -255,14 +276,24 @@ void lawnSample( vec3 w, vec3 ng ) {
     vec3 ve = normalize( cameraPosition - w );
     vec2 vh = ve.xz;
     float sk = smoothstep( 0.95, 0.99, abs( ng.y ) ) * ( 1.0 - smoothstep( 0.3, 0.7, fp ) ) * ( 1.0 - 0.7 * smoothstep( 0.3, 0.8, ve.y ) );
-    sk *= 0.3 + 0.7 * smoothstep( 0.3, 0.7, gvNoise( w.xz * 0.014 + 4.4 ) );
-    const vec2 d1 = vec2( 0.9659, 0.2588 );
-    const vec2 d2 = vec2( 0.4226, 0.9063 );
-    float k = smoothstep( 0.42, 0.58, gvNoise( w.xz * 0.017 + 6.2 ) );
-    float s1 = smoothstep( - 0.5, 0.5, sin( dot( w.xz, vec2( - d1.y, d1.x ) ) * 1.96 + 1.2 * gvNoise( w.xz * 0.06 ) ) ) * 2.0 - 1.0;
-    float s2 = smoothstep( - 0.5, 0.5, sin( dot( w.xz, vec2( - d2.y, d2.x ) ) * 1.96 + 1.2 * gvNoise( w.xz * 0.06 + 3.0 ) ) ) * 2.0 - 1.0;
-    float sh = mix( s1 * dot( vh, d1 ), s2 * dot( vh, d2 ), k );
-    lawnAlb *= 1.0 + uLawnSheen * sh * sk * vec3( 1.0, 0.92, 0.7 );
+    // (only where it shows: the far lawn, the slopes and the old texture skip its noise taps)
+    if ( sk * uLawnSheen > 0.0 ) {
+      sk *= 0.3 + 0.7 * smoothstep( 0.3, 0.7, gvNoise( w.xz * 0.014 + 4.4 ) );
+      const vec2 d1 = vec2( 0.9659, 0.2588 );
+      const vec2 d2 = vec2( 0.4226, 0.9063 );
+      float k = smoothstep( 0.42, 0.58, gvNoise( w.xz * 0.017 + 6.2 ) );
+#ifdef LAWN_LIGHT
+      // (the light tier: one wander for both directions' borders)
+      float wob = 1.2 * gvNoise( w.xz * 0.06 );
+      float s1 = smoothstep( - 0.5, 0.5, sin( dot( w.xz, vec2( - d1.y, d1.x ) ) * 1.96 + wob ) ) * 2.0 - 1.0;
+      float s2 = smoothstep( - 0.5, 0.5, sin( dot( w.xz, vec2( - d2.y, d2.x ) ) * 1.96 + 2.0 - wob ) ) * 2.0 - 1.0;
+#else
+      float s1 = smoothstep( - 0.5, 0.5, sin( dot( w.xz, vec2( - d1.y, d1.x ) ) * 1.96 + 1.2 * gvNoise( w.xz * 0.06 ) ) ) * 2.0 - 1.0;
+      float s2 = smoothstep( - 0.5, 0.5, sin( dot( w.xz, vec2( - d2.y, d2.x ) ) * 1.96 + 1.2 * gvNoise( w.xz * 0.06 + 3.0 ) ) ) * 2.0 - 1.0;
+#endif
+      float sh = mix( s1 * dot( vh, d1 ), s2 * dot( vh, d2 ), k );
+      lawnAlb *= 1.0 + uLawnSheen * sh * sk * vec3( 1.0, 0.92, 0.7 );
+    }
   }
 #endif
   lawnTilt = tilt;
@@ -298,8 +329,31 @@ float lawnNightRelief( sampler2D m, vec2 uv, vec3 l0, vec3 ng, vec3 nl, vec3 moo
 #endif
 `;
 
-/** The full lawn (relief and the slopes' projection): the defines a lawn shader's fragment starts with. */
+/** The full lawn (relief and the slopes' projection): the defines a lawn shader's fragment starts with on the rich tier. */
 export const LAWN_DEFINES = "#define LAWN_NORMAL\n#define LAWN_SLOPES\n";
+/**
+ * The light tier's (phones, review 2026-12-04): no relief (no normal map, no tilt taps: a phone's small screen shows none of it), no far
+ * grain, the broad tints from fewer noise taps and read once a pixel (not once a projection), the mown stripes' borders on one wander; the
+ * slopes keep their side projections (no stretched grass down the west hill). Measured on the phone's view (lawnexp.mjs, the lawns alone
+ * at 3x the buffer): the full lawn cost 2.5-4x the old lawn a frame, this one 1.2-2x.
+ */
+export const LAWN_LIGHT_DEFINES = "#define LAWN_LIGHT\n#define LAWN_SLOPES\n";
+
+let light = false;
+/**
+ * Which lawn the village's lawns compile (read at compile time by their onBeforeCompile and program key): the light tier's on the phone's
+ * quality. Set by prepareVillage and ensureLawn before the lawns are drawn; a change recompiles every bound lawn (a quality switch).
+ */
+export function setLawnLight(on: boolean): void {
+  if (light === on) return;
+  light = on;
+  for (const m of bound.keys()) m.needsUpdate = true;
+}
+export const lawnIsLight = (): boolean => light;
+/** The defines a village / lake lawn's fragment starts with (slopes: its shader picks the side projections). */
+export const lawnDefines = (): string => (light ? LAWN_LIGHT_DEFINES : LAWN_DEFINES);
+/** What a lawn's program key adds (its compiled variant). */
+export const lawnKey = (): string => (light ? "-light" : "");
 
 /** GRASS_VARIATION_PARS (the noise) and the lawn's own GLSL, for a shader's pars (before main). */
 export const LAWN_ALL_PARS = `${GRASS_VARIATION_PARS}${LAWN_PARS}`;
@@ -310,12 +364,17 @@ export interface LawnMaps {
   albedo: Texture;
   /** The blades' normals: the 2K tier's only (null on the light tier: no relief, no 1.3 MB download, the shader reads the flat 1x1). */
   normal: Texture | null;
+  /** The tier they were loaded for (freed when another tier's maps take over). */
+  tier?: PbrTier;
 }
 
 /** Whether a tier's lawn has the blades' relief (the normal map): the PC's rich tier. A phone's small screen shows none of it. */
 export const lawnHasRelief = (tier: PbrTier): boolean => tier === "2k";
 
 const files = new Map<string, Promise<Texture>>();
+/** The lawn's own maps (shared by every lawn: the model's texture filtering and size caps leave them as loaded). */
+const lawnTextures = new WeakSet<Texture>();
+export const isLawnMap = (t: Texture): boolean => lawnTextures.has(t);
 function loadMap(gl: WebGLRenderer, tier: PbrTier, kind: "albedo" | "normal"): Promise<Texture> {
   const url = pbrUrl(LAWN.set, tier, kind);
   let p = files.get(url);
@@ -329,7 +388,9 @@ function loadMap(gl: WebGLRenderer, tier: PbrTier, kind: "albedo" | "normal"): P
         t.minFilter = LinearMipmapLinearFilter;
         t.anisotropy = Math.min(PBR_ANISOTROPY[tier], gl.capabilities.getMaxAnisotropy());
         t.name = `lawn_${kind}`;
+        t.userData.lawnUrl = url;
         t.needsUpdate = true;
+        lawnTextures.add(t);
         return t;
       });
     p.catch(() => files.delete(url));
@@ -338,21 +399,25 @@ function loadMap(gl: WebGLRenderer, tier: PbrTier, kind: "albedo" | "normal"): P
   return p;
 }
 
-const tiers = new Map<PbrTier, Promise<LawnMaps | null>>();
+type Tracked<T> = Promise<T> & { status?: "pending" | "fulfilled"; value?: T };
+const tiers = new Map<PbrTier, Tracked<LawnMaps | null>>();
 /**
  * The lawn's maps for a tier (rich: the 2K albedo and the 1K normal; light: the 1K albedo alone). Null when they could not be loaded. The
- * promise carries React's `status` / `value` once settled, so `use()` on maps already in (the village loaded them) never suspends.
+ * promise carries React's `status` / `value` once settled, so `use()` on maps already in (the village loaded them) never suspends. A
+ * failed load is kept too (settled to null: the lawns keep their own texture, 케이슨랜드 its plain green): a render asks again and again,
+ * and a new load each time would suspend the park on every render (review 2026-12-04). It is tried again outside a render:
+ * `retryFailedLawnMaps` (the village's ensureLawn, the park's mount).
  */
 export function loadLawnMaps(gl: WebGLRenderer, tier: PbrTier): Promise<LawnMaps | null> {
   let p = tiers.get(tier);
   if (!p) {
-    const made: Promise<LawnMaps | null> & { status?: string; value?: LawnMaps | null } = Promise.all([loadMap(gl, tier, "albedo"), lawnHasRelief(tier) ? loadMap(gl, tier, "normal") : null])
-      .then(([albedo, normal]) => ({ albedo, normal }))
+    const made: Tracked<LawnMaps | null> = Promise.all([loadMap(gl, tier, "albedo"), lawnHasRelief(tier) ? loadMap(gl, tier, "normal") : null])
+      .then(([albedo, normal]): LawnMaps => ({ albedo, normal, tier }))
       .catch((e: unknown) => {
         console.warn("[lawn] maps failed, the old lawn stays", e);
-        tiers.delete(tier);
         return null;
       });
+    made.status = "pending";
     void made.then((v) => {
       made.status = "fulfilled";
       made.value = v;
@@ -361,6 +426,12 @@ export function loadLawnMaps(gl: WebGLRenderer, tier: PbrTier): Promise<LawnMaps
     tiers.set(tier, p);
   }
   return p;
+}
+
+/** Forget a tier's failed load (settled to null) so the next ask fetches again: never during a render. */
+export function retryFailedLawnMaps(tier: PbrTier): void {
+  const p = tiers.get(tier);
+  if (p && p.status === "fulfilled" && p.value === null) tiers.delete(tier);
 }
 
 /** The lawn shader's uniforms with the maps in, for a material of its own (케이슨랜드's lawn: it does not wait on the village's switch). */
@@ -394,25 +465,22 @@ let active: LawnMaps | null = null;
  */
 type LawnSlots = Material & { map?: Texture | null; lawnNormalMap?: Texture | null };
 
+/**
+ * Every lawn wears the loaded maps themselves (review 2026-12-04: a clone per material bumped the shared picture's version, so each dress
+ * uploaded the 2K albedo again, and the model's filtering then raised a clone's anisotropy: a second GPU copy). The shader samples by world
+ * position, so the map's own repeat means nothing to it; the census's density (the scan's real size on the mesh's uv) rides in
+ * `userData.mapRepeat`.
+ */
 function dress(m: LawnSlots, b: Bound): void {
-  const old = [m.map, m.lawnNormalMap];
   if (active) {
-    // clones share the upload (three keys it by the source); each carries the repeat its mesh's uv needs, so the census reads the real density
-    const a = active.albedo.clone();
-    a.repeat.set(b.uvMetres / LAWN.tileM, b.uvMetres / LAWN.tileM);
-    a.needsUpdate = true;
-    m.map = a;
-    if (active.normal && b.relief) {
-      const n = active.normal.clone();
-      n.repeat.copy(a.repeat);
-      n.needsUpdate = true;
-      m.lawnNormalMap = n;
-    } else m.lawnNormalMap = LAWN_FLAT_NORMAL;
+    m.map = active.albedo;
+    m.lawnNormalMap = active.normal && b.relief ? active.normal : LAWN_FLAT_NORMAL;
+    m.userData.mapRepeat = b.uvMetres / LAWN.tileM;
   } else {
     m.map = b.fallback;
     m.lawnNormalMap = LAWN_FLAT_NORMAL;
+    delete m.userData.mapRepeat;
   }
-  for (const t of old) if (t && t !== b.fallback && t !== LAWN_FLAT_NORMAL && t !== m.map && t !== m.lawnNormalMap) t.dispose();
   m.userData.normalMap = m.lawnNormalMap && m.lawnNormalMap !== LAWN_FLAT_NORMAL ? `${m.lawnNormalMap.name}:${(m.lawnNormalMap.image as { width?: number } | null)?.width ?? 0}` : null;
   m.needsUpdate = true;
 }
@@ -427,14 +495,11 @@ export function bindLawnMaterial(m: Material, uvMetres: number, fallback: Textur
   const b = { fallback, uvMetres, relief };
   bound.set(m, b);
   dress(m as LawnSlots, b);
-  // a material let go of (its model's source freed: villageRelease.ts; the outer ground unmounted) is forgotten with its clones (never
-  // the fallback: the model's own texture, its owner frees it)
+  // a material let go of (its model's source freed: villageRelease.ts; the outer ground unmounted) is forgotten (its maps are the lawn's,
+  // shared; the fallback is the model's own texture: its owner frees it)
   const gone = () => {
     m.removeEventListener("dispose", gone);
-    if (bound.get(m) !== b) return;
-    bound.delete(m);
-    const mm = m as LawnSlots;
-    for (const t of [mm.map, mm.lawnNormalMap]) if (t && t !== b.fallback && t !== LAWN_FLAT_NORMAL) t.dispose();
+    if (bound.get(m) === b) bound.delete(m);
   };
   m.addEventListener("dispose", gone);
 }
@@ -450,16 +515,16 @@ export function unbindLawnMaterial(m: Material): void {
   if (!b) return;
   bound.delete(m);
   const mm = m as LawnSlots;
-  const old = [mm.map, mm.lawnNormalMap];
   mm.map = b.fallback;
   mm.lawnNormalMap = null;
   delete mm.userData.normalMap;
-  for (const t of old) if (t && t !== b.fallback && t !== LAWN_FLAT_NORMAL) t.dispose();
+  delete mm.userData.mapRepeat;
   mm.needsUpdate = true;
 }
 
-/** Switch every lawn to the maps (or, with null, back to the fallback). */
+/** Switch every lawn to the maps (or, with null, back to the fallback). Another tier's maps taking over free the old tier's. */
 function activate(maps: LawnMaps | null): void {
+  const was = active;
   active = maps;
   lawnUniforms.uLawnNormal.value = maps?.normal ?? LAWN_FLAT_NORMAL;
   lawnUniforms.uLawnGain.value.set(...(maps ? LAWN.gain : ([1, 1, 1] as const)));
@@ -468,6 +533,22 @@ function activate(maps: LawnMaps | null): void {
   lawnUniforms.uLawnSheen.value = maps ? LAWN.sheen : 0;
   lawnUniforms.uLawnFar.value = maps ? LAWN.far : 0;
   for (const [m, b] of bound) dress(m as LawnSlots, b);
+  if (was && maps && was !== maps) release(was, maps);
+}
+
+/**
+ * The old tier's maps once the new tier's are on every lawn (a quality switch: 7 MB of the rich tier's left on the GPU otherwise): its
+ * textures not shared with the new go from the GPU and the caches (a switch back loads them again). 케이슨랜드's lawn, if it is up, moves to
+ * the new tier's maps with the same switch (ParkWorld asks for the tier's maps).
+ */
+function release(old: LawnMaps, now: LawnMaps): void {
+  for (const t of [old.albedo, old.normal]) {
+    if (!t || t === now.albedo || t === now.normal) continue;
+    t.dispose();
+    const url = t.userData.lawnUrl as string | undefined;
+    if (url) files.delete(url);
+  }
+  if (old.tier && tiers.get(old.tier)?.value === old) tiers.delete(old.tier);
 }
 
 let wanted: PbrTier | null = null;
@@ -477,6 +558,9 @@ let wanted: PbrTier | null = null;
  */
 export function ensureLawn(gl: WebGLRenderer, tier: PbrTier): Promise<LawnMaps | null> {
   wanted = tier;
+  setLawnLight(!lawnHasRelief(tier));
+  // (outside a render: a failed load is tried again here)
+  retryFailedLawnMaps(tier);
   // the entry's reveal waits until the lawns show the maps (the fetch is tracked anyway; this covers the transcoding after it)
   const release = loadTracker.hold(`lawn@${tier}`);
   return loadLawnMaps(gl, tier)

@@ -29,8 +29,12 @@ describe("케이슨랜드's lawn: the village's lawn under the park's own sun", 
     const mm = maps();
     const lawn = parkLawnMaterial(mm);
     const m = lawn.material;
-    expect(m.map!.source).toBe(mm.albedo.source);
-    expect(m.map!.repeat.x).toBeCloseTo(1 / LAWN.tileM, 9);
+    const versions = [mm.albedo.version, mm.albedo.source.version, mm.normal.version];
+    // the lawn's own maps (review 2026-12-04: a clone bumped the shared picture's version: the 2K albedo uploaded again)
+    expect(m.map).toBe(mm.albedo);
+    expect([mm.albedo.version, mm.albedo.source.version, mm.normal.version]).toEqual(versions);
+    expect(m.userData.mapRepeat).toBeCloseTo(1 / LAWN.tileM, 9); // the census's density
+    expect((m as unknown as { lawnNormalMap?: Texture }).lawnNormalMap).toBe(mm.normal);
     expect(m.normalMap).toBeNull(); // three's own normal map path stays off
     expect(m.userData.normalMap).toBe("lawn_normal:1024");
     expect(m.roughness).toBeGreaterThan(0.85);
@@ -47,25 +51,30 @@ describe("케이슨랜드's lawn: the village's lawn under the park's own sun", 
     expect(s.fragmentShader).toContain("float swath = smoothstep( - 0.64, 0.64, cos( course * 0.49 ) ) * 2.0 - 1.0;");
     expect(s.vertexShader).toContain("vGvWorld = ( modelMatrix * vec4( transformed, 1.0 ) ).xyz;");
     expect(m.customProgramCacheKey()).toBe("park-lawn");
-    // its clones go with it; the shared scan stays
+    // the material goes; the shared scan stays (the lawn's tier frees it)
     const freed: string[] = [];
-    m.map!.addEventListener("dispose", () => freed.push("albedo"));
-    mm.albedo.addEventListener("dispose", () => freed.push("scan"));
+    m.addEventListener("dispose", () => freed.push("material"));
+    mm.albedo.addEventListener("dispose", () => freed.push("albedo"));
+    mm.normal.addEventListener("dispose", () => freed.push("normal"));
     lawn.dispose();
-    expect(freed).toEqual(["albedo"]);
+    expect(freed).toEqual(["material"]);
   });
 
-  it("the light tier (no normal map): the scan's albedo, the flat normal, no relief", () => {
+  it("the light tier (no normal map): the scan's albedo, the light lawn (no relief, no far grain: the phone's GPU), no tilt", () => {
     const mm = { ...maps(), normal: null };
     const lawn = parkLawnMaterial(mm);
     const m = lawn.material;
-    expect(m.map!.source).toBe(mm.albedo.source);
+    expect(m.map).toBe(mm.albedo);
     expect((m as unknown as { lawnNormalMap?: Texture }).lawnNormalMap).toBeUndefined();
     expect(m.userData.normalMap).toBeUndefined();
     const s = compile(m);
     expect(s.uniforms.uLawnNormal!.value).toBe(LAWN_FLAT_NORMAL);
     expect(s.uniforms.uLawnRelief!.value).toBe(0);
-    expect(m.customProgramCacheKey()).toBe("park-lawn");
+    expect(s.fragmentShader.startsWith("#define LAWN_LIGHT\n#define LAWN_SLOPES\n#define LAWN_NO_SHEEN\n")).toBe(true);
+    expect(s.fragmentShader).not.toContain("#define LAWN_NORMAL");
+    // the lit normal's tilt is compiled out with the relief
+    expect(s.fragmentShader).toContain("#if defined( USE_MAP ) && defined( LAWN_NORMAL )\n  normal = normalize(");
+    expect(m.customProgramCacheKey()).toBe("park-lawn-light");
     lawn.dispose();
   });
 
