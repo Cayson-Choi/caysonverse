@@ -41,7 +41,7 @@ import { WheelWorld } from "./WheelWorld";
 import { MoonBoatWorld } from "./MoonBoatWorld";
 import { DropTowerWorld } from "./DropTowerWorld";
 import { Shops } from "./ParkShops";
-import { loadParkSurfaceSets, ParkSurfaceContext, parkSurfaceTier, useParkSurfaceSets } from "./parkSurfaces";
+import { holdParkSet, holdParkSurfaces, loadParkSurfaceSets, ParkSurfaceContext, parkSurfaceTier, useParkSurfaceSets } from "./parkSurfaces";
 import { ParkMountains, ParkScenery } from "./ParkScenery";
 import { ParkProps } from "./ParkProps";
 import { ParkBenches } from "./ParkBenches";
@@ -62,7 +62,7 @@ import { dayNight } from "../village/dayNightDriver";
 import { buildFountainStone, createStoneFountainWater } from "../village/fountain/stoneFountain";
 import { STAR_FOUNTAIN, STAR_SPOUTS } from "../village/fountain/fountainDesigns";
 import { LAMP_GLOBE, flagstoneRing, victorianLampGeometry } from "../village/lots/gateDress";
-import { getPbrSet, pbrTextures } from "../village/pbr/pbrLibrary";
+import { pbrTextures } from "../village/pbr/pbrLibrary";
 import { ParkVillageView } from "./ParkVillageView";
 import { ParkGateLot } from "./ParkGateLot";
 import { BulbHalos, LampPools } from "./nightGlow";
@@ -284,7 +284,8 @@ function Fountain({ env, tier }: { env: Texture; tier: VillageTier }) {
   // the stone's maps: the library's flamed granite (metre UVs: one tile a metre)
   useEffect(() => {
     let alive = true;
-    getPbrSet("granite_flamed", low ? "1k" : "2k", gl).then((set) => {
+    // (held for the visit, freed after it: parkSurfaces.ts holdParkSet)
+    holdParkSet("granite_flamed", low ? "1k" : "2k", gl).then((set) => {
       if (!alive) return;
       for (const [m, ns] of [[made.dry, 0.75], [made.wet, 0.5]] as const) {
         const t = pbrTextures(set);
@@ -362,7 +363,7 @@ function Lamps({ tier }: { tier: VillageTier }) {
   }, [low]);
   useEffect(() => {
     let alive = true;
-    getPbrSet("cast_iron", low ? "1k" : "2k", gl).then((set) => {
+    holdParkSet("cast_iron", low ? "1k" : "2k", gl).then((set) => {
       if (!alive) return;
       const t = pbrTextures(set);
       made.ironMat.map = t.map;
@@ -550,13 +551,16 @@ function ParkReadyProbe() {
 
 export function ParkWorld({ tier }: { tier: VillageTier }) {
   const gl = useThree((s) => s.gl);
-  // the buildings' library sets (the village's own, usually on the GPU already) start with the park's other files
+  // the buildings' library sets: loading since the gate came near (maybePreloadPark); here they start with the park's other files when
+  // the gate was skipped (a reload in the park)
   loadParkSurfaceSets(parkSurfaceTier(tier), gl);
   useParkAssets(isTouchDevice);
   const surfaces = useParkSurfaceSets(tier, gl);
   const all = useLoader(TextureLoader, ALL_PARK_URLS) as Texture[];
   const pine = useLoader(TextureLoader, PINE_URL) as Texture;
   const env = useSkyEnv();
+  // the visit holds the library sets it loaded; a while after the park unmounts they go (and a failed load is tried again next visit)
+  useEffect(() => holdParkSurfaces(), []);
   // (the veil lifts in ParkReadyProbe: once the park has really been DRAWN, not merely mounted)
   return (
     <ParkSurfaceContext value={surfaces}>

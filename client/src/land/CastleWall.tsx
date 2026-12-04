@@ -23,7 +23,7 @@ import {
   type WebGLRenderer,
 } from "three";
 import type { WallPlan } from "@caysonverse/shared/village/parkWall";
-import { createPbrMaterial, getPbrSet, pbrTierFor, type PbrSet } from "../village/pbr/pbrLibrary";
+import { createPbrMaterial, disposePbrClones, getPbrSet, pbrTierFor, type PbrSet } from "../village/pbr/pbrLibrary";
 import { dayNight } from "../village/dayNightDriver";
 import { compileSafely } from "../game/compileSafely";
 import { BulbHalos } from "./nightGlow";
@@ -172,6 +172,9 @@ function make(plan: WallPlan, heightAt: (x: number, z: number) => number, tier: 
     stats: { drawCalls: 8 + (inst.ends.length ? 1 : 0) + (inst.banners.length ? 2 : 0), triangles: Math.round(triangles), modules: inst.modules.length, towers: inst.towers.length, lanterns: inst.lanterns.length },
     dispose() {
       for (const g of Object.values(geos)) g.dispose();
+      // the stone's and roof's repeat clones too: alive, each keeps its set's upload on the GPU after the set is let go of
+      disposePbrClones(stone);
+      disposePbrClones(roof);
       for (const m of [stone, roof, gold, banner, wallBanner, iron, glass]) m.dispose();
       bannerTex.dispose();
       for (const p of parts) p.dispose();

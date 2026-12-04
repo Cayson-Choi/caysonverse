@@ -500,7 +500,7 @@ function VillageDoors({ pose }: { pose: Pose }) {
   }, [area]);
   // A tap on a house's or a lot building's door armed its use (houseTap.ts; a stair's tap never arms: tapUsesOnArrival): once the walk has brought us into the pad's reach, it is used.
   const lastArea = useRef<string | null>(null);
-  useFrame(() => {
+  useFrame((state) => {
     const area = localArea();
     // Going in, out or up / down: a use armed by an earlier tap is stale (owner 2026-11-20: never climb without the player's own use)
     if (lastArea.current !== area) {
@@ -517,8 +517,9 @@ function VillageDoors({ pose }: { pose: Pose }) {
       return;
     }
     // the park's files start loading as the gate comes near — never under the entry's loading screen (fix/entry-full-load: the plaza is
-    // within PRELOAD_RANGE_M of the gate, and ~10 MB of the park's files competed with village.glb for the phone's bandwidth)
-    if (area === "village" && !entryCovering()) maybePreloadPark(pose.x, pose.z);
+    // within PRELOAD_RANGE_M of the gate, and ~10 MB of the park's files competed with village.glb for the phone's bandwidth); the shops'
+    // library sets with them (texture track 4, 2026-12-04: not after the gate's press, under the park's loading screen)
+    if (area === "village" && !entryCovering()) maybePreloadPark(pose.x, pose.z, state.gl, tier);
     // a tap on a stair / door: its walk is followed onto the pad, planned again from here if it ended short (houseTap.ts stepPadWalk)
     // (inside a house or a lot room only: a room's way round is a small search; a village door tapped from afar keeps its one walk)
     if ((isHouseArea(area) || isLotArea(area)) && stepPadWalk(pose.x, pose.z, peekClickTarget() !== null || peekPendingClick() !== null) === "replan") {

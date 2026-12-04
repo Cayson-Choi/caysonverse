@@ -29,6 +29,7 @@ import {
   Vector2,
   type BufferGeometry,
   type ColorSpace,
+  type Material,
   type MeshStandardMaterialParameters,
   type Texture,
   type WebGLRenderer,
@@ -176,6 +177,11 @@ export function getPbrSet(id: string, tier: PbrTier, renderer: WebGLRenderer): P
   return p;
 }
 
+/** Whether a set's load has been asked for at this tier (and not released, nor failed). */
+export function pbrSetCached(id: string, tier: PbrTier): boolean {
+  return cache.has(`${id}@${tier}`);
+}
+
 /** Free a set's GPU memory and forget it (materials still using it re-upload on their next draw). */
 export async function releasePbrSet(id: string, tier: PbrTier): Promise<void> {
   const key = `${id}@${tier}`;
@@ -197,7 +203,14 @@ export interface PbrTextureOptions {
   rotation?: number;
 }
 
-/** The set's textures with a repeat applied: clones sharing the GPU upload when a repeat is asked for. */
+/** The repeat clones pbrTextures made: their owner disposes them (disposePbrClones), never the set's originals. */
+const clones = new WeakSet<Texture>();
+
+/**
+ * The set's textures with a repeat applied: clones sharing the GPU upload when a repeat is asked for. Each clone is its own WebGL
+ * texture reference: while one is alive (not disposed) the set's upload stays on the GPU even after releasePbrSet, so whoever made a
+ * material with a repeat disposes its clones with it (disposePbrClones).
+ */
 export function pbrTextures(set: PbrSet, opt: PbrTextureOptions = {}): { map: Texture; normalMap: Texture; orm: Texture } {
   const rep = opt.repeat ?? (opt.repeatMeters ? pbrRepeatFor(set.id, opt.repeatMeters) : null);
   if (!rep && !opt.rotation) return { map: set.map, normalMap: set.normalMap, orm: set.orm };
@@ -206,9 +219,21 @@ export function pbrTextures(set: PbrSet, opt: PbrTextureOptions = {}): { map: Te
     if (rep) c.repeat.set(rep[0], rep[1]);
     if (opt.rotation) c.rotation = opt.rotation;
     c.needsUpdate = true;
+    clones.add(c);
     return c;
   };
   return { map: clone(set.map), normalMap: clone(set.normalMap), orm: clone(set.orm) };
+}
+
+/** Whether a texture is one of pbrTextures' repeat clones (owned by its material's maker), not a set's shared original. */
+export function isPbrClone(t: Texture | null | undefined): boolean {
+  return !!t && clones.has(t);
+}
+
+/** Dispose the repeat clones a material holds (map, normal, the ORM in its ao / roughness / metalness slots); the originals stay. */
+export function disposePbrClones(m: Material): void {
+  const s = m as Material & Partial<Record<"map" | "normalMap" | "aoMap" | "roughnessMap" | "metalnessMap", Texture | null>>;
+  for (const t of new Set([s.map, s.normalMap, s.aoMap, s.roughnessMap, s.metalnessMap])) if (t && clones.has(t)) t.dispose();
 }
 
 export interface PbrMaterialOptions extends PbrTextureOptions {

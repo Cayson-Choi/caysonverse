@@ -41,7 +41,10 @@ import {
   PBR_IDS,
   _resetPbrCacheForTests,
   createPbrMaterial,
+  disposePbrClones,
   getPbrSet,
+  isPbrClone,
+  pbrSetCached,
   pbrDownloadBytes,
   pbrFileTier,
   pbrGpuBytes,
@@ -218,5 +221,26 @@ describe("PBR loader API", () => {
     expect(set.map.repeat.x).toBe(1); // the cached original is untouched
     const tangents = createPbrMaterial(set, { meshHasTangents: true, normalStrength: 0.5 });
     expect(tangents.normalScale.toArray()).toEqual([0.5, 0.5]);
+  });
+
+  it("a material's repeat clones are disposed with disposePbrClones, never the set's originals (code review 2026-12-04)", async () => {
+    expect(pbrSetCached("plaza_granite", "1k")).toBe(false);
+    const set = await getPbrSet("plaza_granite", "1k", renderer);
+    expect(pbrSetCached("plaza_granite", "1k")).toBe(true);
+    const disposed = new Set<unknown>();
+    for (const t of [set.map, set.normalMap, set.orm]) t.addEventListener("dispose", () => disposed.add(t));
+    const rep = createPbrMaterial(set, { repeat: [0.5, 0.5] });
+    const own = [rep.map!, rep.normalMap!, rep.aoMap!];
+    for (const t of own) t.addEventListener("dispose", () => disposed.add(t));
+    expect(own.every(isPbrClone)).toBe(true);
+    expect(rep.roughnessMap).toBe(rep.aoMap);
+    const plain = createPbrMaterial(set); // no repeat: the originals themselves
+    expect(plain.map).toBe(set.map);
+    expect(isPbrClone(plain.map)).toBe(false);
+    disposePbrClones(rep);
+    disposePbrClones(plain);
+    expect([...disposed]).toEqual(own); // the three clones (the ORM one sits in three slots), no original
+    await releasePbrSet("plaza_granite", "1k");
+    expect(pbrSetCached("plaza_granite", "1k")).toBe(false);
   });
 });

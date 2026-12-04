@@ -16,12 +16,19 @@
  *                             was a near-black blur that read as one flat dark slab; their designed tint was this terracotta)
  *            roof_slate       the ticket booth's blue slates: the park wall's towers' own slate and blue (the castle keeps it loaded)
  *
- * The sets load before the park is revealed (ParkWorld suspends on them through `useParkSurfaceSets`). roof_clay_tile is the one set the
- * village does not already hold when the gate is pressed (its school lot loads it only nearby): the park fetches it (1.4 MB at 1k).
+ * The sets start loading as the gate comes near, with the park's other files (parkAssets.ts maybePreloadPark), and the park is not
+ * revealed before they are in (ParkWorld suspends on them through `useParkSurfaceSets`). roof_clay_tile is the one set the village does
+ * not already hold there (its school lot loads it only nearby): the park fetches it (1.4 MB at 1k).
+ *
+ * A visit HOLDS its sets (the lot banks' holder count, lotTextures.ts), from their first load to a while after the park unmounts
+ * (holdParkSurfaces): a bank letting go of one on the way in does not free it under the park. When the visit ends the holds go: the sets
+ * the park brought in, or that a bank held (it would have freed them), are freed; the buildings dispose their repeat clones with their
+ * materials (disposeSurfaceMaterial). So a walk village → park → village leaves the GPU as it was, and the next visit uploads one copy.
  */
 import { createContext, use, useContext } from "react";
 import { Color, MeshStandardMaterial, type WebGLRenderer } from "three";
-import { createPbrMaterial, getPbrSet, pbrTierFor, type PbrSet, type PbrTier } from "../village/pbr/pbrLibrary";
+import { createPbrMaterial, disposePbrClones, getPbrSet, pbrSetCached, pbrTierFor, type PbrSet, type PbrTier } from "../village/pbr/pbrLibrary";
+import { holdPbrSet, letGoPbrSet, pbrSetHolders } from "../village/lots/lotTextures";
 import type { VillageTier } from "../village/villageModelPrep";
 import { patchCastleStone } from "./castleStone";
 import type { GeoBuilder } from "./geoBuilder";
@@ -37,19 +44,35 @@ export function parkSurfaceTier(tier: VillageTier): PbrTier {
 
 /** A promise React's `use` reads synchronously once it has settled (the status fields React itself writes on a thenable). */
 type Tracked<T> = Promise<T> & { status?: "pending" | "fulfilled" | "rejected"; value?: T; reason?: unknown };
-const tracked = new Map<string, Tracked<ParkSurfaceSets | null>>();
+const tracked = new Map<PbrTier, Tracked<ParkSurfaceSets | null>>();
 
-/** All the sets at a tier, once (null if one failed: the buildings then keep their plain materials). */
+/** The library sets this visit holds (by `id@tier`); `free`: freed for good when the visit ends. */
+const visitHolds = new Map<string, { id: string; tier: PbrTier; free: boolean }>();
+
+/**
+ * A library set for the park, held for the visit (the buildings' sets, the fountain's granite, the lamps' iron). When the visit ends it
+ * is freed if the park brought it in or a bank held it (and so would have freed it); a set others keep loaded without holding it (the
+ * village castle wall's ashlar) stays loaded.
+ */
+export function holdParkSet(id: string, tier: PbrTier, gl: WebGLRenderer): Promise<PbrSet> {
+  const key = `${id}@${tier}`;
+  if (visitHolds.has(key)) return getPbrSet(id, tier, gl);
+  visitHolds.set(key, { id, tier, free: !pbrSetCached(id, tier) || pbrSetHolders(id, tier) > 0 });
+  return holdPbrSet(id, tier, gl);
+}
+
+/**
+ * All the sets at a tier, once a visit (null if one failed: the buildings then keep their plain materials). The settled promise is kept
+ * for the visit, a failed one too: every render of the park finds it settled (a new load each render would suspend the whole park on
+ * every render). The visit's end forgets it: the next visit tries again.
+ */
 export function loadParkSurfaceSets(tier: PbrTier, gl: WebGLRenderer): Tracked<ParkSurfaceSets | null> {
-  const key = tier;
-  let p = tracked.get(key);
+  let p = tracked.get(tier);
   if (!p) {
-    const made: Tracked<ParkSurfaceSets | null> = Promise.all(PARK_SURFACE_SET_IDS.map((id) => getPbrSet(id, tier, gl)))
+    const made: Tracked<ParkSurfaceSets | null> = Promise.all(PARK_SURFACE_SET_IDS.map((id) => holdParkSet(id, tier, gl)))
       .then((sets) => Object.fromEntries(PARK_SURFACE_SET_IDS.map((id, i) => [id, sets[i]!])) as unknown as ParkSurfaceSets)
       .catch((e: unknown) => {
         if (import.meta.env.DEV) console.warn("[park surfaces] library sets failed", e);
-        // a later entry tries again
-        tracked.delete(key);
         return null;
       });
     made.status = "pending";
@@ -57,10 +80,49 @@ export function loadParkSurfaceSets(tier: PbrTier, gl: WebGLRenderer): Tracked<P
       made.status = "fulfilled";
       made.value = v;
     });
-    tracked.set(key, made);
+    tracked.set(tier, made);
     p = made;
   }
   return p;
+}
+
+/** Whether this tier's sets are loading or in (since the gate came near, or for this visit). */
+export function parkSurfacesStarted(tier: PbrTier): boolean {
+  return tracked.has(tier);
+}
+
+/** How long (ms) after the park unmounted its sets go: a remount (a quality tier change, a boundary's retry) finds them still there. */
+export const PARK_SURFACE_KEEP_MS = 3000;
+let mounted = 0;
+/** Held while the park is mounted (ParkWorld's effect; returns its release). A while after the last release the visit ends. */
+export function holdParkSurfaces(): () => void {
+  mounted++;
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    mounted--;
+    setTimeout(() => {
+      if (mounted === 0) endParkSurfaceVisit();
+    }, PARK_SURFACE_KEEP_MS);
+  };
+}
+
+/** The visit is over: forget the loads (a failed one is tried again next time) and let go of every set it held. */
+export function endParkSurfaceVisit(): void {
+  tracked.clear();
+  for (const h of visitHolds.values()) letGoPbrSet(h.id, h.tier, h.free);
+  visitHolds.clear();
+}
+
+/**
+ * Dispose a park building's material with the maps it owns: the library's repeat clones (never a set's shared originals) or, on the
+ * plain fallback (`fallback`: the sets failed), parkMaterial's own clones of the park's maps.
+ */
+export function disposeSurfaceMaterial(m: MeshStandardMaterial, fallback: boolean): void {
+  if (fallback) for (const t of new Set([m.map, m.normalMap, m.roughnessMap, m.aoMap, m.metalnessMap])) t?.dispose();
+  else disposePbrClones(m);
+  m.dispose();
 }
 
 /** Suspends until the sets are in (ParkWorld's first call, beside its other files): never a flat shop after the reveal. */

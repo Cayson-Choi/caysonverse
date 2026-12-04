@@ -14,7 +14,7 @@
  * (fwidth), so it stays crisp up close and averages out cleanly far away. The joints follow the uv in metres the kit writes (u along a
  * face, v down it), so the blocks curve round the round towers with the shaft.
  */
-import type { MeshStandardMaterial } from "three";
+import { ShaderChunk, type MeshStandardMaterial } from "three";
 
 /** The scan's vertical joints per course (fractions of a tile), measured on sandstone_blocks_08_diff_1k (columns of 1024). */
 export const ASHLAR_JOINTS: readonly (readonly number[])[] = Object.freeze([
@@ -126,6 +126,12 @@ vec2 cwTilt = vec2(
 ) * 0.85 * cwFade * ( 1.0 - cwMortar );
 `;
 
+/** three's normal_fragment_maps with the block bevel added to the tangent-space normal, after the map's own normalScale. */
+export const NORMAL_MAPS_BEVELLED = ShaderChunk.normal_fragment_maps.replace(
+  "mapN.xy *= normalScale;",
+  "mapN.xy *= normalScale;\n\tmapN.xy += cwTilt;",
+);
+
 /**
  * Patch a MeshStandardMaterial (the PBR library's stone_ashlar, metre uvs) into the castle's cut stone. `ground` false leaves out the
  * wall's darker footing course and its ground occlusion (a shop's low plinth is all footing: the wall's 1.4 m fade would darken all of it).
@@ -140,7 +146,9 @@ export function patchCastleStone(m: MeshStandardMaterial, tileMeters = 3, { grou
       .replace("#include <common>", `#include <common>\n${fragHead(tileMeters)}`)
       .replace("#include <map_fragment>", `#include <map_fragment>\n${FRAG_COLOUR}`)
       .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 0.97, cwMortar );")
-      .replace("mapN.xy *= normalScale;", "mapN.xy *= normalScale;\n\tmapN.xy += cwTilt;");
+      // the bevel goes into the tangent-space normal. The line it follows lives INSIDE normal_fragment_maps, which is still an #include
+      // when this runs, so the chunk is expanded here (a replace on the bare line found nothing: until 2026-12-04 no wall had a bevel)
+      .replace("#include <normal_fragment_maps>", NORMAL_MAPS_BEVELLED);
   };
   m.customProgramCacheKey = () => `castle-stone-${tileMeters}${ground ? "" : "-nog"}`;
 }

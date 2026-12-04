@@ -3,14 +3,14 @@ import { addInkLabel, type InkTone } from "../game/inkLabels";
 import { useEffect, useMemo, useState } from "react";
 import { useFrame } from "@react-three/fiber";
 import { dayNight } from "../village/dayNightDriver";
-import { CanvasTexture, Color, DoubleSide, MeshStandardMaterial, SRGBColorSpace, type Object3D, type Texture } from "three";
+import { CanvasTexture, Color, DoubleSide, MeshStandardMaterial, SRGBColorSpace, type BufferGeometry, type Object3D, type Texture } from "three";
 import { PARK_SHOPS, type ParkShop } from "@caysonverse/shared/village/parkArea";
 import { GeoBuilder, norm, type V3 } from "./geoBuilder";
 import { parkMaterial, pickSet } from "./pbr";
 import { addRoll } from "./parkShapes";
 import { addShopWindow } from "./parkShopWindows";
 import { shopWindows } from "@caysonverse/shared/village/parkShopWindowLayout";
-import { TIMBER_BEVEL, TIMBER_CONTRAST, ashlarMaterial, dressedMaterial, oakMaterial, paintedMaterial, renderMaterial, roofMaterial, useParkSurfaces, worldUv, type ParkSurfaceSets } from "./parkSurfaces";
+import { TIMBER_BEVEL, TIMBER_CONTRAST, ashlarMaterial, disposeSurfaceMaterial, dressedMaterial, oakMaterial, paintedMaterial, renderMaterial, roofMaterial, useParkSurfaces, worldUv, type ParkSurfaceSets } from "./parkSurfaces";
 
 const X: V3 = [1, 0, 0];
 const Y: V3 = [0, 1, 0];
@@ -430,22 +430,38 @@ export function Shops({ all }: { all: Texture[] }) {
         const board = mats.painted.clone();
         board.vertexColors = false;
         board.color = new Color(signBoardColour(s.wall));
-        return { s, face, board };
+        return { s, tex, face, board };
       }),
     [mats],
   );
+  // the board's timber in metre UVs like the shops' other painted joinery (a three box's 0..1 a face stretched the oak's grain across it)
+  const boardGeo = useMemo(() => {
+    const b = new GeoBuilder({ grainLong: true, bevel: TIMBER_BEVEL });
+    b.box([0, 0, 0], [1, 0, 0], [0, 1, 0], SIGN.w / 2, SIGN.h / 2, SIGN.d / 2, [1, 1, 1], 1);
+    return b.build();
+  }, []);
+  // the library materials go with their repeat clones (never the sets' originals: the visit lets go of those, parkSurfaces.ts)
+  const fallback = !sets;
   useEffect(
     () => () => {
-      for (const m of Object.values(mats)) m.dispose();
-      for (const g of Object.values(built)) if (!Array.isArray(g)) g.dispose();
-      for (const g of built.glass) g.dispose();
-      for (const { face, board } of signs) {
+      for (const m of new Set(Object.values(mats))) disposeSurfaceMaterial(m, fallback);
+      for (const { tex, face, board } of signs) {
+        tex.dispose();
         face.map?.dispose();
         face.dispose();
         board.dispose();
       }
     },
-    [mats, built, signs],
+    [mats, signs, fallback],
+  );
+  useEffect(
+    () => () => {
+      for (const g of Object.values(built)) if (!Array.isArray(g)) g.dispose();
+      for (const g of built.glass) g.dispose();
+      boardGeo.dispose();
+      for (const m of [lampMat, clothMat, goodsMat, fittingsMat, ...glassMats.map((g) => g.mat)]) m.dispose();
+    },
+    [built, boardGeo, lampMat, clothMat, goodsMat, fittingsMat, glassMats],
   );
   return (
     <group>
@@ -463,7 +479,7 @@ export function Shops({ all }: { all: Texture[] }) {
       <mesh geometry={built.cloth} material={clothMat} castShadow receiveShadow />
       <mesh geometry={built.goods} material={goodsMat} castShadow receiveShadow />
       {signs.map(({ s, face, board }) => (
-        <ShopSign key={s.id} shop={s} mat={face} board={board} />
+        <ShopSign key={s.id} shop={s} mat={face} board={board} boardGeo={boardGeo} />
       ))}
     </group>
   );
@@ -473,7 +489,7 @@ export function Shops({ all }: { all: Texture[] }) {
  * One hanging sign: a painted board, the name on both broad faces. The name is drawn crisp on the label overlay where the scene is drawn
  * at fewer pixels than the screen has (inkLabels.ts); the faces then wear the board alone (made on first use, at half the pixels).
  */
-function ShopSign({ shop: s, mat, board }: { shop: ParkShop; mat: MeshStandardMaterial; board: MeshStandardMaterial }) {
+function ShopSign({ shop: s, mat, board, boardGeo }: { shop: ParkShop; mat: MeshStandardMaterial; board: MeshStandardMaterial; boardGeo: BufferGeometry }) {
   const [front, setFront] = useState<Object3D | null>(null);
   const [back, setBack] = useState<Object3D | null>(null);
   useEffect(() => {
@@ -516,9 +532,7 @@ function ShopSign({ shop: s, mat, board }: { shop: ParkShop; mat: MeshStandardMa
   const lift = SIGN.d / 2 + 0.002;
   return (
     <group position={[s.x + s.faces * (s.d / 2 + 0.95), 3.45, s.z - s.w / 4 + 1.7]}>
-      <mesh material={board} castShadow>
-        <boxGeometry args={[SIGN.w, SIGN.h, SIGN.d]} />
-      </mesh>
+      <mesh geometry={boardGeo} material={board} castShadow />
       <mesh material={mat} position={[0, 0, lift]}>
         <planeGeometry args={[SIGN.w, SIGN.h]} />
       </mesh>

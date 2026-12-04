@@ -5,7 +5,7 @@ import { addHipRoof, addLathe, addRoll } from "./parkShapes";
 import { boothBoardTexture, chalkMenuTexture } from "./canvasTextures";
 import { parkMaterial, pickSet } from "./pbr";
 import { PARK_WALL_LOOK } from "./CastleWall";
-import { TIMBER_BEVEL, TIMBER_CONTRAST, ashlarMaterial, dressedMaterial, oakMaterial, paintedMaterial, renderMaterial, roofMaterial, useParkSurfaces, worldUv } from "./parkSurfaces";
+import { TIMBER_BEVEL, TIMBER_CONTRAST, ashlarMaterial, disposeSurfaceMaterial, dressedMaterial, oakMaterial, paintedMaterial, renderMaterial, roofMaterial, useParkSurfaces, worldUv } from "./parkSurfaces";
 
 const X: V3 = [1, 0, 0];
 const Y: V3 = [0, 1, 0];
@@ -370,12 +370,40 @@ export function Booth({ all, spec }: { all: Texture[]; spec: BoothSpec }) {
   const boardMat = useMemo(() => new MeshStandardMaterial({ map: board, roughness: 0.6, emissive: new Color("#ffffff"), emissiveMap: board, emissiveIntensity: 0.12 }), [board]);
   const menu = useMemo(() => chalkMenuTexture(spec.kind === "snack" ? "오늘의 간식" : "이용 안내", spec.kind === "snack" ? ["솜사탕", "별 사탕", "달빛 주스"] : ["달빛 회전목마", "하늘 등불 바퀴", "별똥별 급행"]), [spec.kind]);
   const menuMat = useMemo(() => new MeshStandardMaterial({ map: menu, roughness: 0.9 }), [menu]);
+  // the library materials go with their repeat clones (never the sets' originals: the visit lets go of those, parkSurfaces.ts)
+  const fallback = !sets;
   useEffect(
     () => () => {
-      for (const m of new Set(Object.values(mats))) m.dispose();
+      for (const m of new Set(Object.values(mats))) disposeSurfaceMaterial(m, fallback);
+    },
+    [mats, fallback],
+  );
+  useEffect(
+    () => () => {
       for (const g of [built.stone, built.dressed, built.plaster, built.roof, built.wood, built.painted, built.cloth, built.goods]) g.dispose();
     },
-    [mats, built],
+    [built],
+  );
+  useEffect(
+    () => () => {
+      clothMat.dispose();
+      goodsMat.dispose();
+    },
+    [clothMat, goodsMat],
+  );
+  useEffect(
+    () => () => {
+      boardMat.dispose();
+      board.dispose();
+    },
+    [board, boardMat],
+  );
+  useEffect(
+    () => () => {
+      menuMat.dispose();
+      menu.dispose();
+    },
+    [menu, menuMat],
   );
   const { x, z, w, d } = spec;
   return (
